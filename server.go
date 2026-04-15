@@ -19,6 +19,7 @@ type RttyServer struct {
 	groups        sync.Map
 	cfg           Config
 	httpProxyPort int
+	db            *Database
 }
 
 type DeviceGroup struct {
@@ -28,6 +29,25 @@ type DeviceGroup struct {
 
 func (srv *RttyServer) Run() error {
 	log.Debug().Msgf("%+v", srv.cfg)
+
+	// Initialize database (always)
+	db, err := InitDB(srv.cfg.DBPath)
+	if err != nil {
+		return err
+	}
+	srv.db = db
+	defer db.Close()
+
+	// Sync admin user: use configured password, or default "admin" if not set
+	adminPassword := srv.cfg.Password
+	if adminPassword == "" {
+		adminPassword = "admin"
+		log.Warn().Msg("No password configured, using default admin password 'admin' — please change it in the config file")
+	}
+
+	if err := db.SyncAdminUser(adminPassword); err != nil {
+		return err
+	}
 
 	if srv.cfg.PprofAddr != "" {
 		go srv.ListenPprof()

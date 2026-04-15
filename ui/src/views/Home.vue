@@ -10,60 +10,124 @@
         <el-button @click="showCmdForm" type="primary">{{ $t('Execute command') }}</el-button>
       </el-space>
       <el-space>
-        <span style="color: var(--el-color-primary); font-size: 24px">{{ $t('device-count', {count: devlists.length}) }}</span>
+        <span style="color: var(--rttys-text-secondary); font-size: 14px">
+          <el-icon><UserIcon /></el-icon> {{ currentUser }}
+          <el-tag v-if="currentRole === 'admin'" type="danger" size="small" style="margin-left: 4px">Admin</el-tag>
+        </span>
         <el-divider direction="vertical" />
+        <span style="color: var(--rttys-accent); font-size: 24px">{{ $t('device-count', {count: devlists.length}) }}</span>
+        <el-divider direction="vertical" />
+        <el-button v-if="currentRole === 'admin'" type="warning" @click="goAdmin">{{ $t('User Management') }}</el-button>
         <el-button type="primary" @click="handleLogout">{{ $t('Sign out') }}</el-button>
       </el-space>
     </el-header>
     <el-main>
-      <el-card>
-        <el-table height="calc(100vh - 225px)" :loading="loading" :data="pagedevlists" :empty-text="$t('No devices connected')" @selection-change='handleSelection'>
-          <el-table-column type="selection" width="40" />
-          <el-table-column prop="id" :label="$t('Device ID')" width="300" />
-          <el-table-column :label="$t('Connected time')" width="150">
-            <template #default="{ row }">
-              <span>{{ formatTime(row.connected) }}</span>
+      <el-tabs v-model="activeTab">
+        <el-tab-pane :label="$t('Online Devices')" name="online">
+          <el-card>
+            <el-table height="calc(100vh - 280px)" :loading="loading" :data="pagedevlists" :empty-text="$t('No devices connected')" @selection-change='handleSelection'>
+              <el-table-column type="selection" width="40" />
+              <el-table-column prop="id" :label="$t('Device ID')" width="250" />
+              <el-table-column :label="$t('Connected time')" width="150">
+                <template #default="{ row }">
+                  <span>{{ formatTime(row.connected) }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column :label="$t('Uptime')" width="130">
+                <template #default="{ row }">
+                  <span>{{ formatTime(row.uptime) }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="ipaddr" :label="$t('ipaddr')" width="140" />
+              <el-table-column prop="description" :label="$t('Description')" show-overflow-tooltip width="130" />
+              <el-table-column :label="$t('Note')" min-width="150">
+                <template #default="{ row }">
+                  <div class="note-cell" @click="editNote(row)">
+                    <span v-if="row.note">{{ row.note }}</span>
+                    <span v-else class="note-placeholder">{{ $t('Click to add note') }}</span>
+                    <el-icon class="note-edit-icon"><EditIcon /></el-icon>
+                  </div>
+                </template>
+              </el-table-column>
+              <el-table-column width="100">
+                <template #default="{ row }">
+                  <el-space size="large">
+                <el-icon size="25" color="#e0e0e0" style="cursor:pointer;" @click="connectDevice(row.id)"><TerminalIcon /></el-icon>
+                <el-icon size="25" color="#5b8def" style="cursor:pointer;" @click="connectDeviceWeb(row)"><IEIcon /></el-icon>
+                  </el-space>
+                </template>
+              </el-table-column>
+            </el-table>
+            <template #footer>
+              <el-pagination background layout="prev, pager, next, total,sizes" :total="filteredDevices.length" @change="handlePageChange" class="pagination"/>
             </template>
-          </el-table-column>
-          <el-table-column :label="$t('Uptime')" width="150">
-            <template #default="{ row }">
-              <span>{{ formatTime(row.uptime) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="ipaddr" :label="$t('ipaddr')" width="150" />
-          <el-table-column prop="description" :label="$t('Description')" show-overflow-tooltip width="150" />
-          <el-table-column width="100">
-            <template #default="{ row }">
-              <el-space size="large">
-                <el-icon size="25" color="black" style="cursor:pointer;" @click="connectDevice(row.id)"><TerminalIcon /></el-icon>
-                <el-icon size="25" color="#409EFF" style="cursor:pointer;" @click="connectDeviceWeb(row)"><IEIcon /></el-icon>
+          </el-card>
+        </el-tab-pane>
+
+        <el-tab-pane :label="$t('Device History')" name="history">
+          <el-card>
+            <template #header>
+              <el-space>
+                <el-input style="width:200px" v-model="historyFilter" @input="filterHistory" :placeholder="$t('Please enter the filter key...')"/>
+                <el-button icon="Refresh" @click="getHistory">{{ $t('Refresh List') }}</el-button>
               </el-space>
             </template>
-          </el-table-column>
-        </el-table>
-        <template #footer>
-          <el-pagination background layout="prev, pager, next, total,sizes" :total="filteredDevices.length" @change="handlePageChange" class="pagination"/>
-        </template>
-      </el-card>
-      <div class="footer">
-        <el-text type="info">Powered by </el-text>
-        <el-link type="primary" href="https://github.com/zhaojh329/rtty" target="_blank">rtty</el-link>
-      </div>
+            <el-table height="calc(100vh - 340px)" :data="filteredHistoryList" :empty-text="$t('No device history')">
+              <el-table-column prop="devid" :label="$t('Device ID')" width="250" />
+              <el-table-column prop="group" :label="$t('Group')" width="120" />
+              <el-table-column prop="description" :label="$t('Description')" show-overflow-tooltip width="150" />
+              <el-table-column prop="note" :label="$t('Note')" show-overflow-tooltip min-width="150" />
+              <el-table-column :label="$t('Last Online')" width="180">
+                <template #default="{ row }">
+                  <span>{{ row.last_online }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column :label="$t('First Seen')" width="180">
+                <template #default="{ row }">
+                  <span>{{ row.first_seen }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column v-if="currentRole === 'admin'" width="80">
+                <template #default="{ row }">
+                  <el-popconfirm :title="$t('Confirm delete?')" @confirm="deleteHistory(row.devid)">
+                    <template #reference>
+                      <el-button type="danger" size="small" icon="Delete" circle />
+                    </template>
+                  </el-popconfirm>
+                </template>
+              </el-table-column>
+            </el-table>
+          </el-card>
+        </el-tab-pane>
+      </el-tabs>
     </el-main>
     <RttyCmd ref="rttyCmd" :selection="selection"/>
     <RttyWeb v-model="web.modal" :dev="web.dev"/>
+
+    <!-- Note edit dialog -->
+    <el-dialog v-model="noteDialog.visible" :title="$t('Edit Note')" width="500px">
+      <el-input v-model="noteDialog.note" type="textarea" :rows="3" :placeholder="$t('Enter device note...')" />
+      <template #footer>
+        <el-button @click="noteDialog.visible = false">{{ $t('Cancel') }}</el-button>
+        <el-button type="primary" @click="saveNote">{{ $t('OK') }}</el-button>
+      </template>
+    </el-dialog>
   </el-container>
 </template>
 
 <script setup>
 import { ref, reactive, computed, onMounted, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { InternetExplorer as IEIcon } from '@vicons/fa'
 import { Terminal as TerminalIcon } from '@vicons/ionicons5'
+import { Edit as EditIcon, User as UserIcon } from '@element-plus/icons-vue'
 import RttyCmd from '../components/RttyCmd.vue'
 import RttyWeb from '../components/RttyWeb.vue'
 import axios from 'axios'
+import { ElMessage } from 'element-plus'
 
+const { t } = useI18n()
 const router = useRouter()
 
 const rttyCmd = useTemplateRef('rttyCmd')
@@ -77,10 +141,27 @@ const filteredDevices = ref([])
 const selection = ref([])
 const currentPage = ref(1)
 const pageSize = ref(10)
+const activeTab = ref('online')
 const web = reactive({
   modal: false,
   dev: null
 })
+
+// User info
+const currentUser = ref(sessionStorage.getItem('username') || 'admin')
+const currentRole = ref(sessionStorage.getItem('role') || 'admin')
+
+// Note dialog
+const noteDialog = reactive({
+  visible: false,
+  devid: '',
+  note: ''
+})
+
+// Device history
+const historyList = ref([])
+const filteredHistoryList = ref([])
+const historyFilter = ref('')
 
 const pagedevlists = computed(() => {
   return filteredDevices.value.slice((currentPage.value - 1) * pageSize.value, currentPage.value * pageSize.value)
@@ -122,6 +203,8 @@ const handlePageChange = (page, size) => {
 
 const handleLogout = () => {
   axios.get('/signout').then(() => {
+    sessionStorage.removeItem('username')
+    sessionStorage.removeItem('role')
     router.push('/login')
   })
 }
@@ -129,7 +212,9 @@ const handleLogout = () => {
 const handleSearch = () => {
   filteredDevices.value = devlists.value.filter((d) => {
     const filterStr = filterString.value.toLowerCase()
-    return d.id.toLowerCase().indexOf(filterStr) > -1 || d.description.toLowerCase().indexOf(filterStr) > -1
+    return d.id.toLowerCase().indexOf(filterStr) > -1 ||
+           d.description.toLowerCase().indexOf(filterStr) > -1 ||
+           (d.note || '').toLowerCase().indexOf(filterStr) > -1
   })
 }
 
@@ -174,23 +259,110 @@ const connectDeviceWeb = (dev) => {
 
 const showCmdForm = () => rttyCmd.value.showCmdForm()
 
-onMounted(() => getGroups())
+const goAdmin = () => router.push('/admin')
+
+// Note management
+const editNote = (row) => {
+  noteDialog.devid = row.id
+  noteDialog.note = row.note || ''
+  noteDialog.visible = true
+}
+
+const saveNote = () => {
+  axios.put(`/dev/${noteDialog.devid}/note`, { note: noteDialog.note }).then(() => {
+    // Update local data
+    const dev = devlists.value.find(d => d.id === noteDialog.devid)
+    if (dev) dev.note = noteDialog.note
+    handleSearch()
+    noteDialog.visible = false
+    ElMessage.success(t('Note saved'))
+  }).catch(() => {
+    ElMessage.error(t('Failed to save note'))
+  })
+}
+
+// Device history
+const getHistory = () => {
+  const params = group.value ? `?group=${group.value}` : ''
+  axios.get(`/device-history${params}`).then(res => {
+    historyList.value = res.data || []
+    filterHistory()
+  })
+}
+
+const filterHistory = () => {
+  const filter = historyFilter.value.toLowerCase()
+  if (!filter) {
+    filteredHistoryList.value = historyList.value
+    return
+  }
+  filteredHistoryList.value = historyList.value.filter(h =>
+    h.devid.toLowerCase().includes(filter) ||
+    (h.description || '').toLowerCase().includes(filter) ||
+    (h.note || '').toLowerCase().includes(filter) ||
+    (h.group || '').toLowerCase().includes(filter)
+  )
+}
+
+const deleteHistory = (devid) => {
+  axios.delete(`/device-history/${devid}`).then(() => {
+    getHistory()
+    ElMessage.success(t('Deleted'))
+  }).catch(() => {
+    ElMessage.error(t('Delete failed'))
+  })
+}
+
+onMounted(() => {
+  // Refresh user info from /alive
+  axios.get('/alive').then(res => {
+    if (res.data) {
+      currentUser.value = res.data.username || 'admin'
+      currentRole.value = res.data.role || 'admin'
+      sessionStorage.setItem('username', currentUser.value)
+      sessionStorage.setItem('role', currentRole.value)
+    }
+  })
+
+  getGroups()
+  getHistory()
+})
 </script>
 
 <style scoped>
 .header {
   display: flex;
   justify-content: space-between;
-}
-
-.footer {
-  float: right;
-  padding-right: 20px;
-  height: 10px;
+  align-items: center;
 }
 
 .pagination {
   display: flex;
   justify-content: center;
+  margin-top: 8px;
+}
+
+.note-cell {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  gap: 4px;
+}
+
+.note-cell:hover .note-edit-icon {
+  opacity: 1;
+}
+
+.note-edit-icon {
+  opacity: 0;
+  transition: opacity 0.2s;
+  color: var(--rttys-accent, #5b8def);
+  font-size: 14px;
+}
+
+.note-placeholder {
+  color: var(--rttys-text-secondary, #9a9cb8);
+  font-style: italic;
+  font-size: 12px;
 }
 </style>

@@ -32,6 +32,8 @@ type Config struct {
 	SslCert string
 	SslKey  string
 	CaCert  string
+
+	DBPath string
 }
 
 func (cfg *Config) Parse(c *cli.Command) error {
@@ -67,6 +69,8 @@ func (cfg *Config) Parse(c *cli.Command) error {
 		"sslcert": &cfg.SslCert,
 		"sslkey":  &cfg.SslKey,
 		"cacert":  &cfg.CaCert,
+
+		"db-path": &cfg.DBPath,
 	}
 
 	for name, opt := range fields {

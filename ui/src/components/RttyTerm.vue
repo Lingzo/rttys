@@ -179,7 +179,6 @@ const onContextmenuClick = (name) => {
   } else if (name === 'close') {
     emit('close', props.panelId)
   } else if (name === 'about') {
-    window.open('https://github.com/zhaojh329/rtty')
   }
 
   term.focus()
@@ -369,8 +368,6 @@ const openTerm = () => {
 
   term.writeln([
     ' ┌─────────────────────────────────────────────────────────────┐',
-    ' │  \x1b[36;1mPowered by rtty\x1b[0m(https://github.com/zhaojh329/rtty)         │',
-    ' │                                                             │',
     ' │ ⮞ For more operations, please right-click the mouse.        │',
     ' └─────────────────────────────────────────────────────────────┘',
     ''

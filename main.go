@@ -111,6 +111,11 @@ func main() {
 				Name:  "cacert",
 				Usage: "CA certificate to verify devices (mTLS)",
 			},
+			&cli.StringFlag{
+				Name:  "db-path",
+				Value: "rttys.db",
+				Usage: "path to SQLite database file",
+			},
 		},
 		Action: cmdAction,
 	}
@@ -160,6 +165,7 @@ func cmdAction(c context.Context, cmd *cli.Command) error {
 		AddrDev:   ":5912",
 		AddrUser:  ":5913",
 		LocalAuth: true,
+		DBPath:    "rttys.db",
 	}
 
 	err := cfg.Parse(cmd)

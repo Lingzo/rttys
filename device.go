@@ -35,6 +35,7 @@ type DeviceInfo struct {
 	Desc      string `json:"description"`
 	Proto     uint8  `json:"proto"`
 	IPaddr    string `json:"ipaddr"`
+	Note      string `json:"note"`
 }
 
 type Device struct {
@@ -230,6 +231,12 @@ func (dev *Device) WriteMsg(typ byte, data ...any) error {
 func (dev *Device) Close(srv *RttyServer) {
 	dev.close.Do(func() {
 		log.Error().Msgf("device '%s' disconnected", dev.id)
+
+		// Record device offline time in history
+		if srv.db != nil {
+			srv.db.RecordDeviceOffline(dev.id)
+		}
+
 		srv.DelDevice(dev)
 		dev.cancel()
 		dev.conn.Close()
@@ -328,6 +335,11 @@ func (dev *Device) Register(srv *RttyServer) byte {
 
 	if !srv.AddDevice(dev) {
 		return devRegErrIdConflicting
+	}
+
+	// Record device connection in history
+	if srv.db != nil {
+		srv.db.RecordDeviceOnline(dev.id, dev.desc, dev.group)
 	}
 
 	return 0

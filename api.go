@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,13 @@ import (
 )
 
 const httpSessionExpire = 30 * time.Minute
+
+// SessionInfo stores authenticated user info in session cache.
+type SessionInfo struct {
+	UserID   int64
+	Username string
+	Role     string
+}
 
 func (srv *RttyServer) ListenAPI() error {
 	cfg := &srv.cfg
@@ -77,6 +85,20 @@ func (srv *RttyServer) ListenAPI() error {
 	authorized.Any("/web2/:group/:devid/:proto/:addr/*path", a.handleWeb2)
 	authorized.GET("/signout", a.handleSignout)
 
+	// Device note APIs
+	authorized.PUT("/dev/:devid/note", a.handleSetDeviceNote)
+	authorized.GET("/dev/:devid/note", a.handleGetDeviceNote)
+
+	// Device history APIs
+	authorized.GET("/device-history", a.handleDeviceHistory)
+	authorized.DELETE("/device-history/:devid", a.handleDeleteDeviceHistory)
+
+	// User management APIs (admin only)
+	authorized.GET("/users", a.adminOnly(a.handleGetUsers))
+	authorized.POST("/users", a.adminOnly(a.handleCreateUser))
+	authorized.PUT("/users/:id", a.adminOnly(a.handleUpdateUser))
+	authorized.DELETE("/users/:id", a.adminOnly(a.handleDeleteUser))
+
 	r.POST("/signin", a.handleSignin)
 	r.GET("/alive", a.handleAlive)
 
@@ -113,18 +135,44 @@ func (a *APIServer) auth(c *gin.Context) bool {
 		return true
 	}
 
-	if cfg.Password == "" {
-		return true
-	}
-
 	sid, err := c.Cookie("sid")
 	if err != nil || !a.sessions.Exists(sid) {
 		return false
 	}
 
+	// Get session info and store in context for downstream handlers
+	if val, ok := a.sessions.Get(sid); ok {
+		if info, ok := val.(*SessionInfo); ok {
+			c.Set("session", info)
+			c.Set("username", info.Username)
+			c.Set("role", info.Role)
+			c.Set("user_id", info.UserID)
+		}
+	}
+
 	a.sessions.Expire(sid, httpSessionExpire)
 
 	return true
+}
+
+// adminOnly wraps a handler to require admin role.
+func (a *APIServer) adminOnly(handler gin.HandlerFunc) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		role, _ := c.Get("role")
+		if role != "admin" {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+		handler(c)
+	}
+}
+
+// getSessionInfo returns the current session info from context.
+func getSessionInfo(c *gin.Context) *SessionInfo {
+	if val, ok := c.Get("session"); ok {
+		return val.(*SessionInfo)
+	}
+	return nil
 }
 
 func (a *APIServer) callUserHookUrl(c *gin.Context) bool {
@@ -217,31 +265,75 @@ func (a *APIServer) handleCounts(c *gin.Context) {
 }
 
 func (a *APIServer) handleGroups(c *gin.Context) {
-	groups := []string{""}
+	allGroups := []string{""}
 
 	a.srv.groups.Range(func(key, value any) bool {
 		if key != "" {
-			groups = append(groups, key.(string))
+			allGroups = append(allGroups, key.(string))
 		}
 		return true
 	})
 
-	c.JSON(http.StatusOK, groups)
+	// Filter groups based on user permissions
+	session := getSessionInfo(c)
+	if session != nil && session.Role != "admin" && a.srv.db != nil {
+		allowedGroups, err := a.srv.db.GetAllowedGroups(session.UserID, session.Role)
+		if err == nil && allowedGroups != nil {
+			allowed := make(map[string]bool)
+			for _, g := range allowedGroups {
+				allowed[g] = true
+			}
+			filtered := make([]string, 0)
+			for _, g := range allGroups {
+				if allowed[g] {
+					filtered = append(filtered, g)
+				}
+			}
+			c.JSON(http.StatusOK, filtered)
+			return
+		}
+	}
+
+	c.JSON(http.StatusOK, allGroups)
 }
 
 func (a *APIServer) handleDevs(c *gin.Context) {
+	group := c.Query("group")
+
+	// Check group permission for non-admin users
+	session := getSessionInfo(c)
+	if session != nil && session.Role != "admin" && a.srv.db != nil {
+		if !a.srv.db.IsUserAllowedGroup(session.UserID, session.Role, group) {
+			c.JSON(http.StatusOK, []*DeviceInfo{})
+			return
+		}
+	}
+
 	devs := make([]*DeviceInfo, 0)
-	g := a.srv.GetGroup(c.Query("group"), false)
+	g := a.srv.GetGroup(group, false)
 
 	if g == nil {
 		c.JSON(http.StatusOK, devs)
 		return
 	}
 
+	// Collect device IDs first for batch note query
+	devids := make([]string, 0)
+	g.devices.Range(func(key, value any) bool {
+		devids = append(devids, key.(string))
+		return true
+	})
+
+	// Get notes from database
+	var notes map[string]string
+	if a.srv.db != nil {
+		notes = a.srv.db.GetDeviceNotes(devids)
+	}
+
 	g.devices.Range(func(key, value any) bool {
 		dev := value.(*Device)
 
-		devs = append(devs, &DeviceInfo{
+		info := &DeviceInfo{
 			Group:     dev.group,
 			ID:        dev.id,
 			Desc:      dev.desc,
@@ -249,7 +341,13 @@ func (a *APIServer) handleDevs(c *gin.Context) {
 			Uptime:    dev.uptime,
 			Proto:     dev.proto,
 			IPaddr:    dev.conn.RemoteAddr().(*net.TCPAddr).IP.String(),
-		})
+		}
+
+		if notes != nil {
+			info.Note = notes[dev.id]
+		}
+
+		devs = append(devs, info)
 
 		return true
 	})
@@ -266,6 +364,9 @@ func (a *APIServer) handleDev(c *gin.Context) {
 			Uptime:    dev.uptime,
 			Proto:     dev.proto,
 			IPaddr:    dev.conn.RemoteAddr().(*net.TCPAddr).IP.String(),
+		}
+		if a.srv.db != nil {
+			info.Note = a.srv.db.GetDeviceNote(dev.id)
 		}
 		c.JSON(http.StatusOK, info)
 	} else {
@@ -317,9 +418,8 @@ func (a *APIServer) handleSignout(c *gin.Context) {
 }
 
 func (a *APIServer) handleSignin(c *gin.Context) {
-	cfg := &a.srv.cfg
-
 	type credentials struct {
+		Username string `json:"username"`
 		Password string `json:"password"`
 	}
 
@@ -331,13 +431,32 @@ func (a *APIServer) handleSignin(c *gin.Context) {
 		return
 	}
 
-	if cfg.Password == creds.Password {
+	if a.srv.db == nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+
+	user, err := a.srv.db.AuthenticateUser(creds.Username, creds.Password)
+	if err != nil {
+		log.Error().Err(err).Msg("authenticate user failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	if user != nil {
 		sid := utils.GenUniqueID()
+		info := &SessionInfo{
+			UserID:   user.ID,
+			Username: user.Username,
+			Role:     user.Role,
+		}
 
-		a.sessions.Set(sid, true, cache.WithEx(httpSessionExpire))
-
+		a.sessions.Set(sid, info, cache.WithEx(httpSessionExpire))
 		c.SetCookie("sid", sid, 0, "", "", false, true)
-		c.Status(http.StatusOK)
+		c.JSON(http.StatusOK, gin.H{
+			"username": user.Username,
+			"role":     user.Role,
+		})
 		return
 	}
 
@@ -347,14 +466,348 @@ func (a *APIServer) handleSignin(c *gin.Context) {
 func (a *APIServer) handleAlive(c *gin.Context) {
 	if !a.auth(c) {
 		c.AbortWithStatus(http.StatusUnauthorized)
-	} else {
-		c.Status(http.StatusOK)
+		return
 	}
+
+	session := getSessionInfo(c)
+	if session != nil {
+		c.JSON(http.StatusOK, gin.H{
+			"username": session.Username,
+			"role":     session.Role,
+		})
+	} else {
+		// local-auth=false and local request: treat as admin
+		c.JSON(http.StatusOK, gin.H{
+			"username": "",
+			"role":     "admin",
+		})
+	}
+}
+
+// --- Device note handlers ---
+
+func (a *APIServer) handleSetDeviceNote(c *gin.Context) {
+	if a.srv.db == nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+
+	devid := c.Param("devid")
+
+	var body struct {
+		Note string `json:"note"`
+	}
+
+	if err := c.BindJSON(&body); err != nil {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+
+	if err := a.srv.db.SetDeviceNote(devid, body.Note); err != nil {
+		log.Error().Err(err).Msg("set device note failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	c.Status(http.StatusOK)
+}
+
+func (a *APIServer) handleGetDeviceNote(c *gin.Context) {
+	if a.srv.db == nil {
+		c.JSON(http.StatusOK, gin.H{"note": ""})
+		return
+	}
+
+	devid := c.Param("devid")
+	note := a.srv.db.GetDeviceNote(devid)
+	c.JSON(http.StatusOK, gin.H{"note": note})
+}
+
+// --- Device history handlers ---
+
+func (a *APIServer) handleDeviceHistory(c *gin.Context) {
+	if a.srv.db == nil {
+		c.JSON(http.StatusOK, []DeviceHistory{})
+		return
+	}
+
+	group := c.Query("group")
+
+	// Filter by user permission
+	session := getSessionInfo(c)
+	if session != nil && session.Role != "admin" {
+		if group != "" && !a.srv.db.IsUserAllowedGroup(session.UserID, session.Role, group) {
+			c.JSON(http.StatusOK, []DeviceHistory{})
+			return
+		}
+	}
+
+	history, err := a.srv.db.GetDeviceHistory(group)
+	if err != nil {
+		log.Error().Err(err).Msg("get device history failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	if history == nil {
+		history = []DeviceHistory{}
+	}
+
+	// Filter history for non-admin users when no specific group is requested
+	if session != nil && session.Role != "admin" && group == "" {
+		allowedGroups, err := a.srv.db.GetAllowedGroups(session.UserID, session.Role)
+		if err == nil && allowedGroups != nil {
+			allowed := make(map[string]bool)
+			for _, g := range allowedGroups {
+				allowed[g] = true
+			}
+			filtered := make([]DeviceHistory, 0)
+			for _, h := range history {
+				if allowed[h.GroupName] {
+					filtered = append(filtered, h)
+				}
+			}
+			history = filtered
+		}
+	}
+
+	c.JSON(http.StatusOK, history)
+}
+
+func (a *APIServer) handleDeleteDeviceHistory(c *gin.Context) {
+	if a.srv.db == nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+
+	// Only admin can delete history
+	role, _ := c.Get("role")
+	if role != "admin" {
+		c.Status(http.StatusForbidden)
+		return
+	}
+
+	devid := c.Param("devid")
+	if err := a.srv.db.DeleteDeviceHistory(devid); err != nil {
+		log.Error().Err(err).Msg("delete device history failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	c.Status(http.StatusOK)
+}
+
+// --- User management handlers ---
+
+func (a *APIServer) handleGetUsers(c *gin.Context) {
+	if a.srv.db == nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+
+	users, err := a.srv.db.GetUsers()
+	if err != nil {
+		log.Error().Err(err).Msg("get users failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	if users == nil {
+		users = []DBUser{}
+	}
+
+	c.JSON(http.StatusOK, users)
+}
+
+func (a *APIServer) handleCreateUser(c *gin.Context) {
+	if a.srv.db == nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+
+	var body struct {
+		Username string   `json:"username" binding:"required"`
+		Password string   `json:"password" binding:"required"`
+		Role     string   `json:"role"`
+		Groups   []string `json:"groups"`
+	}
+
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "username and password are required"})
+		return
+	}
+
+	if body.Username == "" || body.Password == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "username and password are required"})
+		return
+	}
+
+	if body.Username == "admin" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "cannot create user with username 'admin'"})
+		return
+	}
+
+	if body.Role == "" {
+		body.Role = "user"
+	}
+
+	if body.Role != "admin" && body.Role != "user" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "role must be 'admin' or 'user'"})
+		return
+	}
+
+	user, err := a.srv.db.CreateUser(body.Username, body.Password, body.Role, body.Groups)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint") {
+			c.JSON(http.StatusConflict, gin.H{"error": "username already exists"})
+			return
+		}
+		log.Error().Err(err).Msg("create user failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	c.JSON(http.StatusCreated, user)
+}
+
+func (a *APIServer) handleUpdateUser(c *gin.Context) {
+	if a.srv.db == nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+
+	// Check if user exists
+	user, err := a.srv.db.GetUser(id)
+	if err != nil {
+		log.Error().Err(err).Msg("get user failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+	if user == nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+
+	// Cannot modify admin user
+	if user.Username == "admin" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "cannot modify admin user"})
+		return
+	}
+
+	var body struct {
+		Password string   `json:"password"`
+		Role     string   `json:"role"`
+		Enabled  *bool    `json:"enabled"`
+		Groups   []string `json:"groups"`
+	}
+
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+
+	role := user.Role
+	if body.Role != "" {
+		if body.Role != "admin" && body.Role != "user" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "role must be 'admin' or 'user'"})
+			return
+		}
+		role = body.Role
+	}
+
+	enabled := user.Enabled
+	if body.Enabled != nil {
+		enabled = *body.Enabled
+	}
+
+	if err := a.srv.db.UpdateUser(id, body.Password, role, enabled, body.Groups); err != nil {
+		log.Error().Err(err).Msg("update user failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	updated, _ := a.srv.db.GetUser(id)
+	c.JSON(http.StatusOK, updated)
+}
+
+func (a *APIServer) handleDeleteUser(c *gin.Context) {
+	if a.srv.db == nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+
+	// Check if user exists
+	user, err := a.srv.db.GetUser(id)
+	if err != nil {
+		log.Error().Err(err).Msg("get user failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+	if user == nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+
+	// Cannot delete admin user
+	if user.Username == "admin" {
+		c.JSON(http.StatusForbidden, gin.H{"error": "cannot delete admin user"})
+		return
+	}
+
+	if err := a.srv.db.DeleteUser(id); err != nil {
+		log.Error().Err(err).Msg("delete user failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	c.Status(http.StatusOK)
+}
+
+// isStaticAsset returns true for static resource files (JS, CSS, images, fonts, favicon).
+// These must be served without auth so the login page can load properly.
+func isStaticAsset(upath string) bool {
+	return strings.HasPrefix(upath, "/assets/") ||
+		upath == "/favicon.ico" ||
+		strings.HasSuffix(upath, ".js") ||
+		strings.HasSuffix(upath, ".css") ||
+		strings.HasSuffix(upath, ".png") ||
+		strings.HasSuffix(upath, ".svg") ||
+		strings.HasSuffix(upath, ".ico") ||
+		strings.HasSuffix(upath, ".woff") ||
+		strings.HasSuffix(upath, ".woff2") ||
+		strings.HasSuffix(upath, ".ttf")
 }
 
 func (a *APIServer) handleFile(c *gin.Context) {
 	upath := path.Clean(c.Request.URL.Path)
 	root := a.root
+
+	// Static assets (JS/CSS/images/fonts) are always served — the login page needs them.
+	// HTML pages (SPA routes) require authentication; unauthenticated users get redirected to /login.
+	if !isStaticAsset(upath) {
+		if !a.auth(c) {
+			// Serve index.html for /login so the SPA login page works
+			if upath == "/login" {
+				c.Request.URL.Path = "/"
+				a.fh.ServeHTTP(c.Writer, c.Request)
+				return
+			}
+			c.Redirect(http.StatusFound, "/login")
+			return
+		}
+	}
 
 	if strings.HasSuffix(upath, ".js") || strings.HasSuffix(upath, ".css") {
 		if strings.Contains(c.Request.Header.Get("Accept-Encoding"), "gzip") {
