@@ -16,7 +16,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -318,9 +317,15 @@ func (dev *Device) Register(srv *RttyServer) byte {
 			Timeout: 3 * time.Second,
 		}
 
-		data := fmt.Sprintf(`{"group":"%s", "devid":"%s", "token":"%s"}`, dev.group, dev.id, dev.token)
+		hookBody := struct {
+			Group string `json:"group"`
+			DevID string `json:"devid"`
+			Token string `json:"token"`
+		}{dev.group, dev.id, dev.token}
 
-		resp, err := cli.Post(devHookUrl, "application/json", strings.NewReader(data))
+		data, _ := jsoniter.Marshal(hookBody)
+
+		resp, err := cli.Post(devHookUrl, "application/json", bytes.NewReader(data))
 		if err != nil {
 			log.Error().Msgf("call device hook url fail for device %s: %v", dev.id, err)
 			return devRegErrHookFailed
@@ -437,8 +442,11 @@ func handleFileMsg(dev *Device, data []byte) error {
 
 		switch typ {
 		case proto.MsgTypeFileSend:
-			user.WriteMsg(websocket.TextMessage,
-				fmt.Appendf(nil, `{"type":"sendfile", "name": "%s"}`, string(data[33:])))
+			msg, _ := jsoniter.Marshal(map[string]string{
+				"type": "sendfile",
+				"name": string(data[33:]),
+			})
+			user.WriteMsg(websocket.TextMessage, msg)
 
 		case proto.MsgTypeFileRecv:
 			user.WriteMsg(websocket.TextMessage, []byte(`{"type":"recvfile"}`))

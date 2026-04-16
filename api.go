@@ -26,6 +26,12 @@ import (
 
 const httpSessionExpire = 30 * time.Minute
 
+// Login rate limiting constants
+const (
+	maxLoginAttempts  = 5               // max failed attempts before lockout
+	loginLockDuration = 5 * time.Minute // lockout period after max attempts
+)
+
 // SessionInfo stores authenticated user info in session cache.
 type SessionInfo struct {
 	UserID   int64
@@ -48,11 +54,12 @@ func (srv *RttyServer) ListenAPI() error {
 	root := http.FS(fs)
 
 	a := &APIServer{
-		sessions: cache.NewMemCache(cache.WithClearInterval(time.Minute)),
-		fh:       http.FileServer(root),
-		srv:      srv,
-		r:        r,
-		root:     root,
+		sessions:      cache.NewMemCache(cache.WithClearInterval(time.Minute)),
+		loginAttempts: cache.NewMemCache(cache.WithClearInterval(time.Minute)),
+		fh:            http.FileServer(root),
+		srv:           srv,
+		r:             r,
+		root:          root,
 	}
 
 	r.Use(func(c *gin.Context) {
@@ -126,11 +133,12 @@ func isLocalRequest(c *gin.Context) bool {
 }
 
 type APIServer struct {
-	srv      *RttyServer
-	sessions cache.ICache
-	root     http.FileSystem
-	fh       http.Handler
-	r        *gin.Engine
+	srv           *RttyServer
+	sessions      cache.ICache
+	loginAttempts cache.ICache
+	root          http.FileSystem
+	fh            http.Handler
+	r             *gin.Engine
 }
 
 func (a *APIServer) auth(c *gin.Context) bool {
@@ -488,6 +496,14 @@ func (a *APIServer) handleSignin(c *gin.Context) {
 		return
 	}
 
+	ip := c.ClientIP()
+	if val, ok := a.loginAttempts.Get(ip); ok {
+		if val.(int) >= maxLoginAttempts {
+			c.JSON(http.StatusTooManyRequests, gin.H{"error": "too many login attempts, try again later"})
+			return
+		}
+	}
+
 	user, err := a.srv.db.AuthenticateUser(creds.Username, creds.Password)
 	if err != nil {
 		log.Error().Err(err).Msg("authenticate user failed")
@@ -496,6 +512,8 @@ func (a *APIServer) handleSignin(c *gin.Context) {
 	}
 
 	if user != nil {
+		a.loginAttempts.Del(ip)
+
 		sid := utils.GenUniqueID()
 		info := &SessionInfo{
 			UserID:   user.ID,
@@ -504,7 +522,13 @@ func (a *APIServer) handleSignin(c *gin.Context) {
 		}
 
 		a.sessions.Set(sid, info, cache.WithEx(httpSessionExpire))
-		c.SetCookie("sid", sid, 0, "", "", false, true)
+		http.SetCookie(c.Writer, &http.Cookie{
+			Name:     "sid",
+			Value:    sid,
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+		})
 
 		if a.srv.db != nil {
 			a.srv.db.AddAuditLog(user.Username, "login", "", c.ClientIP(), "")
@@ -516,6 +540,12 @@ func (a *APIServer) handleSignin(c *gin.Context) {
 		})
 		return
 	}
+
+	attempts := 1
+	if val, ok := a.loginAttempts.Get(ip); ok {
+		attempts = val.(int) + 1
+	}
+	a.loginAttempts.Set(ip, attempts, cache.WithEx(loginLockDuration))
 
 	c.Status(http.StatusUnauthorized)
 }

@@ -60,6 +60,19 @@ func (srv *RttyServer) Run() error {
 }
 
 func (srv *RttyServer) ListenPprof() {
+	addr, err := net.ResolveTCPAddr("tcp", srv.cfg.PprofAddr)
+	if err != nil {
+		log.Error().Err(err).Msgf("invalid pprof address")
+		return
+	}
+
+	if !addr.IP.IsLoopback() && !addr.IP.IsUnspecified() {
+		log.Warn().Msgf("pprof is bound to non-loopback address %s — this exposes debug info without authentication", addr)
+	}
+	if addr.IP.IsUnspecified() {
+		log.Warn().Msg("pprof is bound to 0.0.0.0 — consider restricting to localhost for security")
+	}
+
 	ln, err := net.Listen("tcp", srv.cfg.PprofAddr)
 	if err != nil {
 		log.Error().Err(err).Msgf("Failed to start pprof server")
@@ -67,14 +80,14 @@ func (srv *RttyServer) ListenPprof() {
 	}
 	defer ln.Close()
 
-	addr := ln.Addr().(*net.TCPAddr)
-	log.Info().Msgf("Starting pprof server on: %s", addr)
+	lnAddr := ln.Addr().(*net.TCPAddr)
+	log.Info().Msgf("Starting pprof server on: %s", lnAddr)
 
-	host := addr.IP.String()
+	host := lnAddr.IP.String()
 	if host == "0.0.0.0" || host == "::" {
 		host = "localhost"
 	}
-	log.Info().Msgf("Access pprof at: http://%s:%d/debug/pprof/", host, addr.Port)
+	log.Info().Msgf("Access pprof at: http://%s:%d/debug/pprof/", host, lnAddr.Port)
 
 	err = http.Serve(ln, nil)
 	if err != nil {

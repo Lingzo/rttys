@@ -7,17 +7,16 @@ package utils
 
 import (
 	"bytes"
-	"crypto/md5"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
 	"io"
-
-	"github.com/google/uuid"
 )
 
 func GenUniqueID() string {
-	hash := md5.Sum([]byte(uuid.New().String()))
-	return hex.EncodeToString(hash[:16])
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 func ParseTLV(data []byte) map[uint8][]byte {

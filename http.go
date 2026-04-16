@@ -292,7 +292,13 @@ func httpProxyRedirect(a *APIServer, c *gin.Context, group string) {
 			log.Debug().Msgf("use HttpProxyRedirURL from config: %s, devid: %s", location, devid)
 		}
 	} else {
-		log.Debug().Msgf("use HttpProxyRedir from HTTP header: %s, devid: %s", location, devid)
+		parsed, err := url.Parse(location)
+		if err != nil || (parsed.Scheme != "" && parsed.Scheme != "http" && parsed.Scheme != "https") {
+			log.Warn().Msgf("rejected invalid HttpProxyRedir header: %s", location)
+			location = ""
+		} else {
+			log.Debug().Msgf("use HttpProxyRedir from HTTP header: %s, devid: %s", location, devid)
+		}
 	}
 
 	if location == "" {
@@ -357,7 +363,14 @@ func httpProxyRedirect(a *APIServer, c *gin.Context, group string) {
 		log.Debug().Msgf("set cookie domain from HTTP header: %s, devid: %s", domain, devid)
 	}
 
-	c.SetCookie("rtty-http-sid", sid, 0, "", domain, false, true)
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     "rtty-http-sid",
+		Value:    sid,
+		Path:     "/",
+		Domain:   domain,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
 	c.Redirect(http.StatusFound, location)
 }
 
