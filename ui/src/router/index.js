@@ -11,6 +11,7 @@ import Home from '../views/Home.vue'
 import Rtty from '../views/Rtty.vue'
 import Error from '../views/Error.vue'
 import Admin from '../views/Admin.vue'
+import AuditLog from '../views/AuditLog.vue'
 
 const routes = [
   {
@@ -39,6 +40,11 @@ const routes = [
     path: '/admin',
     name: 'Admin',
     component: Admin
+  },
+  {
+    path: '/audit-log',
+    name: 'AuditLog',
+    component: AuditLog
   }
 ]
 
@@ -50,13 +56,11 @@ const router = createRouter({
 router.beforeEach((to, from, next) => {
   if (to.path !== '/login') {
     axios.get('/alive').then((res) => {
-      // Store user info from alive response
       if (res.data) {
         sessionStorage.setItem('username', res.data.username || '')
         sessionStorage.setItem('role', res.data.role || '')
       }
-      // Check admin route permission
-      if (to.path === '/admin' && res.data?.role !== 'admin') {
+      if ((to.path === '/admin' || to.path === '/audit-log') && res.data?.role !== 'admin') {
         next({ name: 'Home' })
       } else {
         next()

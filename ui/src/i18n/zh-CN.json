@@ -139,5 +139,22 @@
   "Whole Word": "匹配整个单词",
   "Regular": "正则匹配",
   "Clear Highlighting": "清除高亮",
-  "windows-limit": "已达到最大窗口数量（{n}个）"
+  "windows-limit": "已达到最大窗口数量（{n}个）",
+  "Audit Logs": "审计日志",
+  "No audit logs": "暂无审计日志",
+  "All Actions": "全部操作",
+  "Filter by username...": "按用户名筛选...",
+  "Filter by device...": "按设备ID筛选...",
+  "Time Range": "时间范围",
+  "To": "至",
+  "Start time": "开始时间",
+  "End time": "结束时间",
+  "Search": "搜索",
+  "IP Address": "IP 地址",
+  "Detail": "详情",
+  "Failed to load audit logs": "加载审计日志失败",
+  "audit.login": "登录",
+  "audit.logout": "退出",
+  "audit.cmd": "执行命令",
+  "View Output": "查看输出"
 }

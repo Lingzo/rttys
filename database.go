@@ -105,6 +105,21 @@ func (d *Database) migrate() error {
 			first_seen  DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 
+		CREATE TABLE IF NOT EXISTS audit_logs (
+			id         INTEGER PRIMARY KEY AUTOINCREMENT,
+			timestamp  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+			username   TEXT     NOT NULL DEFAULT '',
+			action     TEXT     NOT NULL,
+			devid      TEXT     NOT NULL DEFAULT '',
+			ip         TEXT     NOT NULL DEFAULT '',
+			detail     TEXT     NOT NULL DEFAULT ''
+		);
+
+		CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp);
+		CREATE INDEX IF NOT EXISTS idx_audit_logs_username  ON audit_logs(username);
+		CREATE INDEX IF NOT EXISTS idx_audit_logs_action    ON audit_logs(action);
+		CREATE INDEX IF NOT EXISTS idx_audit_logs_devid     ON audit_logs(devid);
+
 		PRAGMA foreign_keys = ON;
 	`)
 	return err
@@ -444,4 +459,104 @@ func (d *Database) GetDeviceHistory(group string) ([]DeviceHistory, error) {
 func (d *Database) DeleteDeviceHistory(devid string) error {
 	_, err := d.db.Exec("DELETE FROM device_history WHERE devid = ?", devid)
 	return err
+}
+
+// --- Audit logs ---
+
+// AuditLog represents a single audit log entry.
+type AuditLog struct {
+	ID        int64  `json:"id"`
+	Timestamp string `json:"timestamp"`
+	Username  string `json:"username"`
+	Action    string `json:"action"`
+	DevID     string `json:"devid"`
+	IP        string `json:"ip"`
+	Detail    string `json:"detail"`
+}
+
+// AuditLogFilter holds query filters for GetAuditLogs.
+type AuditLogFilter struct {
+	Username  string
+	Action    string
+	DevID     string
+	StartTime string
+	EndTime   string
+	Page      int
+	PageSize  int
+}
+
+// AddAuditLog inserts a new audit log entry.
+func (d *Database) AddAuditLog(username, action, devid, ip, detail string) {
+	_, err := d.db.Exec(
+		"INSERT INTO audit_logs (username, action, devid, ip, detail) VALUES (?, ?, ?, ?, ?)",
+		username, action, devid, ip, detail,
+	)
+	if err != nil {
+		log.Error().Err(err).Msg("add audit log failed")
+	}
+}
+
+// GetAuditLogs returns paginated audit log entries matching the filter.
+// Returns (logs, total, error).
+func (d *Database) GetAuditLogs(f AuditLogFilter) ([]AuditLog, int, error) {
+	if f.Page <= 0 {
+		f.Page = 1
+	}
+	if f.PageSize <= 0 || f.PageSize > 200 {
+		f.PageSize = 20
+	}
+
+	where := "WHERE 1=1"
+	args := []any{}
+
+	if f.Username != "" {
+		where += " AND username LIKE ?"
+		args = append(args, "%"+f.Username+"%")
+	}
+	if f.Action != "" {
+		where += " AND action = ?"
+		args = append(args, f.Action)
+	}
+	if f.DevID != "" {
+		where += " AND devid LIKE ?"
+		args = append(args, "%"+f.DevID+"%")
+	}
+	if f.StartTime != "" {
+		where += " AND timestamp >= ?"
+		args = append(args, f.StartTime)
+	}
+	if f.EndTime != "" {
+		where += " AND timestamp <= ?"
+		args = append(args, f.EndTime)
+	}
+
+	var total int
+	countArgs := make([]any, len(args))
+	copy(countArgs, args)
+	err := d.db.QueryRow("SELECT COUNT(*) FROM audit_logs "+where, countArgs...).Scan(&total)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	offset := (f.Page - 1) * f.PageSize
+	queryArgs := append(args, f.PageSize, offset)
+	rows, err := d.db.Query(
+		"SELECT id, timestamp, username, action, devid, ip, detail FROM audit_logs "+
+			where+" ORDER BY timestamp DESC LIMIT ? OFFSET ?",
+		queryArgs...,
+	)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+
+	var logs []AuditLog
+	for rows.Next() {
+		var l AuditLog
+		if err := rows.Scan(&l.ID, &l.Timestamp, &l.Username, &l.Action, &l.DevID, &l.IP, &l.Detail); err != nil {
+			return nil, 0, err
+		}
+		logs = append(logs, l)
+	}
+	return logs, total, rows.Err()
 }

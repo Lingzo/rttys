@@ -139,5 +139,22 @@
   "Whole Word": "Whole Word",
   "Regular": "Regular",
   "Clear Highlighting": "Clear Highlighting",
-  "windows-limit": "Maximum number of windows ({n}) reached"
+  "windows-limit": "Maximum number of windows ({n}) reached",
+  "Audit Logs": "Audit Logs",
+  "No audit logs": "No audit logs",
+  "All Actions": "All Actions",
+  "Filter by username...": "Filter by username...",
+  "Filter by device...": "Filter by device...",
+  "Time Range": "Time Range",
+  "To": "To",
+  "Start time": "Start time",
+  "End time": "End time",
+  "Search": "Search",
+  "IP Address": "IP Address",
+  "Detail": "Detail",
+  "Failed to load audit logs": "Failed to load audit logs",
+  "audit.login": "Login",
+  "audit.logout": "Logout",
+  "audit.cmd": "Command",
+  "View Output": "View Output"
 }

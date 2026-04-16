@@ -6,6 +6,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"io/fs"
 	"net"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"github.com/fanjindong/go-cache"
 	"github.com/gin-contrib/cors"
 	"github.com/gin-gonic/gin"
+	jsoniter "github.com/json-iterator/go"
 	"github.com/rs/zerolog/log"
 )
 
@@ -98,6 +100,9 @@ func (srv *RttyServer) ListenAPI() error {
 	authorized.POST("/users", a.adminOnly(a.handleCreateUser))
 	authorized.PUT("/users/:id", a.adminOnly(a.handleUpdateUser))
 	authorized.DELETE("/users/:id", a.adminOnly(a.handleDeleteUser))
+
+	// Audit log APIs (admin only)
+	authorized.GET("/audit-logs", a.adminOnly(a.handleGetAuditLogs))
 
 	r.POST("/signin", a.handleSignin)
 	r.GET("/alive", a.handleAlive)
@@ -388,13 +393,52 @@ func (a *APIServer) handleCmd(c *gin.Context) {
 		return
 	}
 
-	dev := a.srv.GetDevice(c.Query("group"), c.Param("devid"))
+	devid := c.Param("devid")
+	dev := a.srv.GetDevice(c.Query("group"), devid)
 	if dev == nil {
 		cmdErrResp(c, rttyCmdErrOffline)
 		return
 	}
 
-	dev.handleCmdReq(c, cmdInfo)
+	result := dev.handleCmdReq(c, cmdInfo)
+
+	if a.srv.db != nil {
+		session := getSessionInfo(c)
+		username := cmdInfo.Username
+		if session != nil {
+			username = session.Username
+		}
+
+		type cmdDetail struct {
+			Cmd    string `json:"cmd"`
+			Stdout string `json:"stdout"`
+			Stderr string `json:"stderr"`
+		}
+		d := cmdDetail{Cmd: cmdInfo.Cmd}
+
+		if len(result) > 0 {
+			var resp struct {
+				Stdout string `json:"stdout"`
+				Stderr string `json:"stderr"`
+			}
+			if jsoniter.Unmarshal(result, &resp) == nil {
+				const maxResult = 4 * 1024
+				stdout, _ := base64.StdEncoding.DecodeString(resp.Stdout)
+				stderr, _ := base64.StdEncoding.DecodeString(resp.Stderr)
+				if len(stdout) > maxResult {
+					stdout = append(stdout[:maxResult], "..."...)
+				}
+				if len(stderr) > maxResult {
+					stderr = append(stderr[:maxResult], "..."...)
+				}
+				d.Stdout = string(stdout)
+				d.Stderr = string(stderr)
+			}
+		}
+
+		detailJSON, _ := jsoniter.MarshalToString(d)
+		a.srv.db.AddAuditLog(username, "cmd", devid, c.ClientIP(), detailJSON)
+	}
 }
 
 func (a *APIServer) handleWeb(c *gin.Context) {
@@ -410,6 +454,14 @@ func (a *APIServer) handleSignout(c *gin.Context) {
 	sid, err := c.Cookie("sid")
 	if err != nil || !a.sessions.Exists(sid) {
 		return
+	}
+
+	if val, ok := a.sessions.Get(sid); ok {
+		if info, ok := val.(*SessionInfo); ok {
+			if a.srv.db != nil {
+				a.srv.db.AddAuditLog(info.Username, "logout", "", c.ClientIP(), "")
+			}
+		}
 	}
 
 	a.sessions.Del(sid)
@@ -453,6 +505,11 @@ func (a *APIServer) handleSignin(c *gin.Context) {
 
 		a.sessions.Set(sid, info, cache.WithEx(httpSessionExpire))
 		c.SetCookie("sid", sid, 0, "", "", false, true)
+
+		if a.srv.db != nil {
+			a.srv.db.AddAuditLog(user.Username, "login", "", c.ClientIP(), "")
+		}
+
 		c.JSON(http.StatusOK, gin.H{
 			"username": user.Username,
 			"role":     user.Role,
@@ -776,7 +833,6 @@ func (a *APIServer) handleDeleteUser(c *gin.Context) {
 }
 
 // isStaticAsset returns true for static resource files (JS, CSS, images, fonts, favicon).
-// These must be served without auth so the login page can load properly.
 func isStaticAsset(upath string) bool {
 	return strings.HasPrefix(upath, "/assets/") ||
 		upath == "/favicon.ico" ||
@@ -837,4 +893,37 @@ func (a *APIServer) handleFile(c *gin.Context) {
 	}
 
 	a.fh.ServeHTTP(c.Writer, c.Request)
+}
+
+func (a *APIServer) handleGetAuditLogs(c *gin.Context) {
+	if a.srv.db == nil {
+		c.JSON(http.StatusOK, gin.H{"list": []AuditLog{}, "total": 0})
+		return
+	}
+
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+
+	f := AuditLogFilter{
+		Username:  c.Query("username"),
+		Action:    c.Query("action"),
+		DevID:     c.Query("devid"),
+		StartTime: c.Query("start_time"),
+		EndTime:   c.Query("end_time"),
+		Page:      page,
+		PageSize:  pageSize,
+	}
+
+	logs, total, err := a.srv.db.GetAuditLogs(f)
+	if err != nil {
+		log.Error().Err(err).Msg("get audit logs failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	if logs == nil {
+		logs = []AuditLog{}
+	}
+
+	c.JSON(http.StatusOK, gin.H{"list": logs, "total": total})
 }

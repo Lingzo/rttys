@@ -24,6 +24,7 @@ type CommandReq struct {
 	cancel context.CancelFunc
 	acked  bool
 	c      *gin.Context
+	result []byte
 }
 
 type CommandReqInfo struct {
@@ -49,7 +50,7 @@ var cmdErrMsg = map[int]string{
 	rttyCmdErrTimeout: "timeout",
 }
 
-func (dev *Device) handleCmdReq(c *gin.Context, info *CommandReqInfo) {
+func (dev *Device) handleCmdReq(c *gin.Context, info *CommandReqInfo) []byte {
 	ctx, cancel := context.WithCancel(dev.ctx)
 	defer cancel()
 
@@ -78,7 +79,7 @@ func (dev *Device) handleCmdReq(c *gin.Context, info *CommandReqInfo) {
 	err := dev.WriteMsg(proto.MsgTypeCmd, msg)
 	if err != nil {
 		cmdErrResp(c, rttyCmdErrOffline)
-		return
+		return nil
 	}
 
 	waitTime := CommandTimeout
@@ -90,7 +91,7 @@ func (dev *Device) handleCmdReq(c *gin.Context, info *CommandReqInfo) {
 
 	if waitTime == 0 {
 		c.Status(http.StatusOK)
-		return
+		return nil
 	}
 
 	dev.commands.Store(token, req)
@@ -116,6 +117,8 @@ func (dev *Device) handleCmdReq(c *gin.Context, info *CommandReqInfo) {
 	}
 
 	log.Debug().Msgf("handle cmd request for device '%s', token '%s' done", dev.id, token)
+
+	return req.result
 }
 
 func cmdErrResp(c *gin.Context, err int) {

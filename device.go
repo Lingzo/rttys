@@ -496,6 +496,7 @@ func handleCmdMsg(dev *Device, data []byte) error {
 	if val, ok := dev.commands.Load(info.Token); ok {
 		req := val.(*CommandReq)
 		req.acked = true
+		req.result = info.Attrs
 		req.c.JSON(http.StatusOK, attrs)
 		req.cancel()
 	}

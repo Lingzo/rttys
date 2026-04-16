@@ -6,6 +6,7 @@
         <h3 style="margin: 0">{{ $t('User Management') }}</h3>
       </el-space>
       <el-space>
+        <el-button icon="Document" @click="router.push('/audit-log')">{{ $t('Audit Logs') }}</el-button>
         <el-button type="success" icon="Plus" @click="showCreateDialog">{{ $t('Create User') }}</el-button>
       </el-space>
     </el-header>
