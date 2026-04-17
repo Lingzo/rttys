@@ -17,6 +17,10 @@ type Database struct {
 	db *sql.DB
 }
 
+type sqlExecer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+}
+
 type DBUser struct {
 	ID        int64    `json:"id"`
 	Username  string   `json:"username"`
@@ -41,6 +45,27 @@ type DeviceHistory struct {
 	Note        string `json:"note"`
 	LastOnline  string `json:"last_online"`
 	FirstSeen   string `json:"first_seen"`
+}
+
+// BackupUser is used for backup/restore and includes the password hash.
+type BackupUser struct {
+	ID           int64    `json:"id"`
+	Username     string   `json:"username"`
+	PasswordHash string   `json:"password_hash"`
+	Role         string   `json:"role"`
+	Enabled      bool     `json:"enabled"`
+	Groups       []string `json:"groups"`
+	CreatedAt    string   `json:"created_at"`
+	UpdatedAt    string   `json:"updated_at"`
+}
+
+type BackupData struct {
+	Version       string            `json:"version"`
+	Timestamp     string            `json:"timestamp"`
+	Users         []BackupUser      `json:"users"`
+	DeviceNotes   []DeviceNote      `json:"device_notes"`
+	DeviceHistory []DeviceHistory   `json:"device_history"`
+	GroupTokens   map[string]string `json:"group_tokens"`
 }
 
 func InitDB(dbPath string) (*Database, error) {
@@ -113,6 +138,11 @@ func (d *Database) migrate() error {
 			devid      TEXT     NOT NULL DEFAULT '',
 			ip         TEXT     NOT NULL DEFAULT '',
 			detail     TEXT     NOT NULL DEFAULT ''
+		);
+
+		CREATE TABLE IF NOT EXISTS group_tokens (
+			group_name TEXT PRIMARY KEY,
+			token      TEXT NOT NULL
 		);
 
 		CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp);
@@ -220,6 +250,28 @@ func (d *Database) GetUsers() ([]DBUser, error) {
 	return users, rows.Err()
 }
 
+// GetUsersForBackup returns all users including password hashes for backup purposes.
+func (d *Database) GetUsersForBackup() ([]BackupUser, error) {
+	rows, err := d.db.Query(
+		"SELECT id, username, password, role, enabled, created_at, updated_at FROM users ORDER BY id",
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var users []BackupUser
+	for rows.Next() {
+		var u BackupUser
+		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Enabled, &u.CreatedAt, &u.UpdatedAt); err != nil {
+			return nil, err
+		}
+		u.Groups, _ = d.GetUserGroups(u.ID)
+		users = append(users, u)
+	}
+	return users, rows.Err()
+}
+
 // GetUser returns a single user by ID.
 func (d *Database) GetUser(id int64) (*DBUser, error) {
 	u := &DBUser{}
@@ -314,13 +366,17 @@ func (d *Database) GetUserGroups(userID int64) ([]string, error) {
 
 // SetUserGroups replaces all group assignments for a user.
 func (d *Database) SetUserGroups(userID int64, groups []string) error {
-	_, err := d.db.Exec("DELETE FROM user_groups WHERE user_id = ?", userID)
+	return setUserGroups(d.db, userID, groups)
+}
+
+func setUserGroups(exec sqlExecer, userID int64, groups []string) error {
+	_, err := exec.Exec("DELETE FROM user_groups WHERE user_id = ?", userID)
 	if err != nil {
 		return err
 	}
 
 	for _, g := range groups {
-		_, err := d.db.Exec(
+		_, err := exec.Exec(
 			"INSERT INTO user_groups (user_id, group_name) VALUES (?, ?)",
 			userID, g,
 		)
@@ -388,6 +444,26 @@ func (d *Database) SetDeviceNote(devid, note string) error {
 		devid, note,
 	)
 	return err
+}
+
+// GetAllDeviceNotes returns all stored device notes.
+func (d *Database) GetAllDeviceNotes() ([]DeviceNote, error) {
+	rows, err := d.db.Query("SELECT devid, note, updated_at FROM device_notes ORDER BY devid")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var notes []DeviceNote
+	for rows.Next() {
+		var note DeviceNote
+		if err := rows.Scan(&note.DevID, &note.Note, &note.UpdatedAt); err != nil {
+			return nil, err
+		}
+		notes = append(notes, note)
+	}
+
+	return notes, rows.Err()
 }
 
 // --- Device history ---
@@ -459,6 +535,167 @@ func (d *Database) GetDeviceHistory(group string) ([]DeviceHistory, error) {
 func (d *Database) DeleteDeviceHistory(devid string) error {
 	_, err := d.db.Exec("DELETE FROM device_history WHERE devid = ?", devid)
 	return err
+}
+
+// --- Group tokens ---
+
+// GetGroupToken returns the configured token for a device group.
+func (d *Database) GetGroupToken(group string) string {
+	var token string
+	err := d.db.QueryRow("SELECT token FROM group_tokens WHERE group_name = ?", group).Scan(&token)
+	if err != nil && err != sql.ErrNoRows {
+		log.Error().Err(err).Msgf("get group token failed: %q", group)
+	}
+	return token
+}
+
+// SetGroupToken creates or updates the token for a device group.
+func (d *Database) SetGroupToken(group, token string) error {
+	_, err := d.db.Exec(`
+		INSERT INTO group_tokens (group_name, token) VALUES (?, ?)
+		ON CONFLICT(group_name) DO UPDATE SET token = excluded.token`,
+		group, token,
+	)
+	return err
+}
+
+// DeleteGroupToken removes the token for a device group.
+func (d *Database) DeleteGroupToken(group string) error {
+	_, err := d.db.Exec("DELETE FROM group_tokens WHERE group_name = ?", group)
+	return err
+}
+
+// GetAllGroupTokens returns all configured group tokens.
+func (d *Database) GetAllGroupTokens() (map[string]string, error) {
+	rows, err := d.db.Query("SELECT group_name, token FROM group_tokens")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	groupTokens := make(map[string]string)
+	for rows.Next() {
+		var group string
+		var token string
+		if err := rows.Scan(&group, &token); err != nil {
+			return nil, err
+		}
+		groupTokens[group] = token
+	}
+
+	return groupTokens, rows.Err()
+}
+
+func (d *Database) RestoreBackup(data *BackupData) (err error) {
+	if data == nil {
+		return fmt.Errorf("restore backup: nil data")
+	}
+
+	tx, err := d.db.Begin()
+	if err != nil {
+		return fmt.Errorf("restore backup: begin transaction: %w", err)
+	}
+
+	defer func() {
+		if err != nil {
+			tx.Rollback()
+		}
+	}()
+
+	if _, err = tx.Exec("DELETE FROM group_tokens"); err != nil {
+		return fmt.Errorf("restore backup: clear group tokens: %w", err)
+	}
+
+	for group, token := range data.GroupTokens {
+		if _, err = tx.Exec("INSERT INTO group_tokens (group_name, token) VALUES (?, ?)", group, token); err != nil {
+			return fmt.Errorf("restore backup: insert group token %q: %w", group, err)
+		}
+	}
+
+	for _, note := range data.DeviceNotes {
+		if _, err = tx.Exec(`
+			INSERT INTO device_notes (devid, note, updated_at) VALUES (?, ?, ?)
+			ON CONFLICT(devid) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at`,
+			note.DevID, note.Note, note.UpdatedAt,
+		); err != nil {
+			return fmt.Errorf("restore backup: upsert device note %q: %w", note.DevID, err)
+		}
+	}
+
+	for _, history := range data.DeviceHistory {
+		if _, err = tx.Exec(`
+			INSERT INTO device_history (devid, description, group_name, last_online, first_seen)
+			VALUES (?, ?, ?, ?, ?)
+			ON CONFLICT(devid) DO UPDATE SET
+				description = excluded.description,
+				group_name = excluded.group_name,
+				last_online = excluded.last_online,
+				first_seen = excluded.first_seen`,
+			history.DevID, history.Description, history.GroupName, history.LastOnline, history.FirstSeen,
+		); err != nil {
+			return fmt.Errorf("restore backup: upsert device history %q: %w", history.DevID, err)
+		}
+	}
+
+	for _, user := range data.Users {
+		if user.Username == "admin" {
+			continue
+		}
+
+		var userID int64
+		queryErr := tx.QueryRow("SELECT id FROM users WHERE username = ?", user.Username).Scan(&userID)
+		switch queryErr {
+		case nil:
+			pwHash := user.PasswordHash
+			if pwHash != "" {
+				if _, err = tx.Exec(
+					"UPDATE users SET password = ?, role = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+					pwHash, user.Role, user.Enabled, userID,
+				); err != nil {
+					return fmt.Errorf("restore backup: update user %q: %w", user.Username, err)
+				}
+			} else {
+				if _, err = tx.Exec(
+					"UPDATE users SET role = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+					user.Role, user.Enabled, userID,
+				); err != nil {
+					return fmt.Errorf("restore backup: update user %q: %w", user.Username, err)
+				}
+			}
+		case sql.ErrNoRows:
+			pwHash := user.PasswordHash
+			if pwHash == "" {
+				pwHash, err = hashPassword("changeme")
+				if err != nil {
+					return fmt.Errorf("restore backup: hash fallback password: %w", err)
+				}
+			}
+			result, execErr := tx.Exec(
+				"INSERT INTO users (username, password, role, enabled) VALUES (?, ?, ?, ?)",
+				user.Username, pwHash, user.Role, user.Enabled,
+			)
+			if execErr != nil {
+				return fmt.Errorf("restore backup: create user %q: %w", user.Username, execErr)
+			}
+
+			userID, err = result.LastInsertId()
+			if err != nil {
+				return fmt.Errorf("restore backup: get user id %q: %w", user.Username, err)
+			}
+		default:
+			return fmt.Errorf("restore backup: query user %q: %w", user.Username, queryErr)
+		}
+
+		if err = setUserGroups(tx, userID, user.Groups); err != nil {
+			return fmt.Errorf("restore backup: set groups for user %q: %w", user.Username, err)
+		}
+	}
+
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("restore backup: commit transaction: %w", err)
+	}
+
+	return nil
 }
 
 // --- Audit logs ---

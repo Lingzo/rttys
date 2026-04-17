@@ -7,6 +7,8 @@ package main
 
 import (
 	"encoding/base64"
+	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -110,6 +112,13 @@ func (srv *RttyServer) ListenAPI() error {
 
 	// Audit log APIs (admin only)
 	authorized.GET("/audit-logs", a.adminOnly(a.handleGetAuditLogs))
+	authorized.GET("/group-tokens", a.adminOnly(a.handleGetGroupTokens))
+	authorized.PUT("/group-tokens", a.adminOnly(a.handleSetGroupToken))
+	authorized.PUT("/group-tokens/*group", a.adminOnly(a.handleSetGroupToken))
+	authorized.DELETE("/group-tokens", a.adminOnly(a.handleDeleteGroupToken))
+	authorized.DELETE("/group-tokens/*group", a.adminOnly(a.handleDeleteGroupToken))
+	authorized.GET("/backup", a.adminOnly(a.handleBackup))
+	authorized.POST("/restore", a.adminOnly(a.handleRestore))
 
 	r.POST("/signin", a.handleSignin)
 	r.GET("/alive", a.handleAlive)
@@ -860,6 +869,214 @@ func (a *APIServer) handleDeleteUser(c *gin.Context) {
 	}
 
 	c.Status(http.StatusOK)
+}
+
+func (a *APIServer) handleGetGroupTokens(c *gin.Context) {
+	if a.srv.db == nil {
+		c.JSON(http.StatusOK, map[string]string{})
+		return
+	}
+
+	groupTokens, err := a.srv.db.GetAllGroupTokens()
+	if err != nil {
+		log.Error().Err(err).Msg("get group tokens failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	if groupTokens == nil {
+		groupTokens = map[string]string{}
+	}
+
+	c.JSON(http.StatusOK, groupTokens)
+}
+
+func (a *APIServer) handleSetGroupToken(c *gin.Context) {
+	if a.srv.db == nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+
+	var body struct {
+		Token string `json:"token"`
+	}
+
+	if err := c.BindJSON(&body); err != nil {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+
+	group := strings.TrimPrefix(c.Param("group"), "/")
+	if err := a.srv.db.SetGroupToken(group, body.Token); err != nil {
+		log.Error().Err(err).Msg("set group token failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	c.Status(http.StatusOK)
+}
+
+func (a *APIServer) handleDeleteGroupToken(c *gin.Context) {
+	if a.srv.db == nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+
+	group := strings.TrimPrefix(c.Param("group"), "/")
+	if err := a.srv.db.DeleteGroupToken(group); err != nil {
+		log.Error().Err(err).Msg("delete group token failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	c.Status(http.StatusOK)
+}
+
+func (a *APIServer) handleBackup(c *gin.Context) {
+	if a.srv.db == nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+
+	users, err := a.srv.db.GetUsersForBackup()
+	if err != nil {
+		log.Error().Err(err).Msg("get backup users failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	deviceNotes, err := a.srv.db.GetAllDeviceNotes()
+	if err != nil {
+		log.Error().Err(err).Msg("get backup device notes failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	deviceHistory, err := a.srv.db.GetDeviceHistory("")
+	if err != nil {
+		log.Error().Err(err).Msg("get backup device history failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	groupTokens, err := a.srv.db.GetAllGroupTokens()
+	if err != nil {
+		log.Error().Err(err).Msg("get backup group tokens failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	if users == nil {
+		users = []BackupUser{}
+	}
+	if deviceNotes == nil {
+		deviceNotes = []DeviceNote{}
+	}
+	if deviceHistory == nil {
+		deviceHistory = []DeviceHistory{}
+	}
+	if groupTokens == nil {
+		groupTokens = map[string]string{}
+	}
+
+	backup := BackupData{
+		Version:       RttysVersion,
+		Timestamp:     time.Now().UTC().Format(time.RFC3339),
+		Users:         users,
+		DeviceNotes:   deviceNotes,
+		DeviceHistory: deviceHistory,
+		GroupTokens:   groupTokens,
+	}
+
+	data, err := jsoniter.Marshal(backup)
+	if err != nil {
+		log.Error().Err(err).Msg("marshal backup failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	filename := fmt.Sprintf("rttys-backup-%s.json", time.Now().UTC().Format("20060102-150405"))
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filename))
+	c.Data(http.StatusOK, "application/json", data)
+}
+
+func (a *APIServer) handleRestore(c *gin.Context) {
+	if a.srv.db == nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+
+	var (
+		data    BackupData
+		content []byte
+		detail  = "manual"
+		err     error
+	)
+
+	if strings.HasPrefix(c.GetHeader("Content-Type"), gin.MIMEJSON) {
+		content, err = io.ReadAll(c.Request.Body)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid backup file"})
+			return
+		}
+	} else {
+		fileHeader, fileErr := c.FormFile("file")
+		if fileErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid backup file"})
+			return
+		}
+
+		detail = fileHeader.Filename
+
+		file, openErr := fileHeader.Open()
+		if openErr != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid backup file"})
+			return
+		}
+		defer file.Close()
+
+		content, err = io.ReadAll(file)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid backup file"})
+			return
+		}
+	}
+
+	if err := jsoniter.Unmarshal(content, &data); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid backup file"})
+		return
+	}
+
+	if data.Version == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "missing version field"})
+		return
+	}
+
+	if err := a.srv.db.RestoreBackup(&data); err != nil {
+		log.Error().Err(err).Msg("restore backup failed")
+		c.Status(http.StatusInternalServerError)
+		return
+	}
+
+	restoredUsers := 0
+	for _, user := range data.Users {
+		if user.Username != "admin" {
+			restoredUsers++
+		}
+	}
+
+	if session := getSessionInfo(c); session != nil {
+		a.srv.db.AddAuditLog(session.Username, "restore", "", c.ClientIP(), detail)
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"restored": gin.H{
+			"users":          restoredUsers,
+			"device_notes":   len(data.DeviceNotes),
+			"device_history": len(data.DeviceHistory),
+			"group_tokens":   len(data.GroupTokens),
+		},
+	})
 }
 
 // isStaticAsset returns true for static resource files (JS, CSS, images, fonts, favicon).

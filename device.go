@@ -306,7 +306,17 @@ func (dev *Device) Register(srv *RttyServer) byte {
 		return devRegErrHookFailed
 	}
 
-	if cfg.Token != "" && dev.token != cfg.Token {
+	expectedToken := ""
+	if srv.db != nil {
+		expectedToken = srv.db.GetGroupToken(dev.group)
+	}
+
+	if expectedToken != "" {
+		if dev.token != expectedToken {
+			log.Error().Msgf("invalid group token for device '%s'", dev.id)
+			return devRegErrInvalidToken
+		}
+	} else if cfg.Token != "" && dev.token != cfg.Token {
 		log.Error().Msgf("invalid token for device '%s'", dev.id)
 		return devRegErrInvalidToken
 	}
