@@ -3,11 +3,13 @@
     <el-header class="header">
       <el-space>
         <el-button type="primary" round icon="Refresh" @click="handleRefresh" :disabled="loading">{{ $t('Refresh List') }}</el-button>
-        <el-select v-model="group" filterable :placeholder="$t('ungrouped')" @change="getDevices">
+        <el-select v-model="group" filterable :placeholder="$t('ungrouped')" @change="changeGroup">
+          <el-option :label="t('devices.allGroups')" :value="ALL_GROUPS" />
           <el-option v-for="item in groups" :key="item" :label="item == '' ? $t('ungrouped'): item " :value="item"/>
         </el-select>
         <el-input style="width:200px" v-model="filterString" search @input="handleSearch" :placeholder="$t('Please enter the filter key...')"/>
         <el-button @click="showCmdForm" type="primary">{{ $t('Execute command') }}</el-button>
+        <el-button @click="rttyCmd.showHistory()">{{ $t('cmd.history') }}</el-button>
       </el-space>
       <el-space>
         <span style="color: var(--rttys-text-secondary); font-size: 14px">
@@ -25,9 +27,20 @@
       <el-tabs v-model="activeTab">
         <el-tab-pane :label="$t('Online Devices')" name="online">
           <el-card>
-            <el-table height="calc(100vh - 280px)" :loading="loading" :data="pagedevlists" :empty-text="$t('No devices connected')" @selection-change='handleSelection'>
-              <el-table-column type="selection" width="40" />
+            <div class="selection-bar">
+              <span>{{ t('devices.selectionHint') }}</span>
+              <template v-if="selection.length">
+                <span>{{ t('devices.selected', { count: selection.length, groups: selectedGroupCount }) }}</span>
+                <el-button link type="primary" @click="selectAllMatching">{{ t('devices.selectMatching', { count: filteredDevices.length }) }}</el-button>
+                <el-button link @click="clearSelection">{{ t('devices.clearSelection') }}</el-button>
+              </template>
+            </div>
+            <el-table ref="deviceTable" :row-key="deviceKey" height="calc(100vh - 320px)" v-loading="loading" :data="pagedevlists" :empty-text="$t('No devices connected')" @selection-change='handleSelection'>
+              <el-table-column type="selection" reserve-selection width="40" />
               <el-table-column prop="id" :label="$t('Device ID')" width="250" />
+              <el-table-column prop="group" :label="$t('Group')" width="130">
+                <template #default="{ row }">{{ row.group || t('ungrouped') }}</template>
+              </el-table-column>
               <el-table-column :label="$t('Connected time')" width="150">
                 <template #default="{ row }">
                   <span>{{ formatTime(row.connected) }}</span>
@@ -52,14 +65,14 @@
               <el-table-column width="100">
                 <template #default="{ row }">
                   <el-space size="large">
-                <el-icon size="25" color="#e0e0e0" style="cursor:pointer;" @click="connectDevice(row.id)"><TerminalIcon /></el-icon>
+                <el-icon size="25" color="#e0e0e0" style="cursor:pointer;" @click="connectDevice(row)"><TerminalIcon /></el-icon>
                 <el-icon size="25" color="#5b8def" style="cursor:pointer;" @click="connectDeviceWeb(row)"><IEIcon /></el-icon>
                   </el-space>
                 </template>
               </el-table-column>
             </el-table>
             <template #footer>
-              <el-pagination background layout="prev, pager, next, total,sizes" :total="filteredDevices.length" @change="handlePageChange" class="pagination"/>
+              <el-pagination v-model:current-page="currentPage" v-model:page-size="pageSize" background layout="prev, pager, next, total,sizes" :total="filteredDevices.length" class="pagination"/>
             </template>
           </el-card>
         </el-tab-pane>
@@ -123,6 +136,7 @@ import { InternetExplorer as IEIcon } from '@vicons/fa'
 import { Terminal as TerminalIcon } from '@vicons/ionicons5'
 import { Edit as EditIcon, User as UserIcon } from '@element-plus/icons-vue'
 import RttyCmd from '../components/RttyCmd.vue'
+import { commandQueue, deviceListQueue } from '../commandSupport'
 import RttyWeb from '../components/RttyWeb.vue'
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
@@ -132,7 +146,11 @@ const router = useRouter()
 
 const rttyCmd = useTemplateRef('rttyCmd')
 
-const group = ref('')
+const ALL_GROUPS = '\0all'
+const group = ref(ALL_GROUPS)
+const deviceTable = useTemplateRef('deviceTable')
+const deviceKey = (device) => JSON.stringify([device.group || '', device.id])
+const selectedGroupCount = computed(() => new Set(selection.value.map(item => item.group || '')).size)
 const groups = ref([])
 const filterString = ref('')
 const loading = ref(true)
@@ -196,12 +214,8 @@ const formatTime = (t) => {
   return s + `${th}h ${tm}m ${ts}s`
 }
 
-const handlePageChange = (page, size) => {
-  currentPage.value = page
-  pageSize.value = size
-}
-
 const handleLogout = () => {
+  commandQueue.clear(new Error(t('cmd.cancelled')))
   axios.get('/signout').then(() => {
     sessionStorage.removeItem('username')
     sessionStorage.removeItem('role')
@@ -209,33 +223,83 @@ const handleLogout = () => {
   })
 }
 
+const clearSelection = () => {
+  deviceTable.value?.clearSelection()
+  selection.value = []
+}
+
+const selectAllMatching = () => {
+  filteredDevices.value.forEach(device => deviceTable.value?.toggleRowSelection(device, true))
+}
+
 const handleSearch = () => {
+  clearSelection()
+  currentPage.value = 1
   filteredDevices.value = devlists.value.filter((d) => {
     const filterStr = filterString.value.toLowerCase()
     return d.id.toLowerCase().indexOf(filterStr) > -1 ||
-           d.description.toLowerCase().indexOf(filterStr) > -1 ||
+           (d.group || '').toLowerCase().includes(filterStr) ||
+           (d.description || '').toLowerCase().indexOf(filterStr) > -1 ||
            (d.note || '').toLowerCase().indexOf(filterStr) > -1
   })
 }
 
-const getGroups = () => {
-  axios.get('/groups').then(res => {
-    groups.value = res.data
-    if (groups.value.indexOf(group.value) === -1)
-      group.value = groups.value[0]
-    getDevices()
-  })
+const handleLoadError = (error) => {
+  if (error.response?.status === 401) {
+    commandQueue.clear(new Error(t('cmd.sessionExpired')))
+    router.push('/login')
+  } else {
+    ElMessage.error(t('devices.loadFailed'))
+  }
+}
+const getGroups = async() => {
+  const request = ++devicesRequest
+  loading.value = true
+  clearSelection()
+  try {
+    const { data } = await axios.get('/groups', { timeout: 15000 })
+    if (request !== devicesRequest) return
+    groups.value = data
+    if (group.value !== ALL_GROUPS && !groups.value.includes(group.value)) group.value = ALL_GROUPS
+    await getDevices()
+  } catch (error) {
+    if (request !== devicesRequest) return
+    groups.value = []
+    devlists.value = []
+    handleSearch()
+    loading.value = false
+    handleLoadError(error)
+  }
 }
 
-const getDevices = () => {
-  axios.get(`/devs?group=${group.value}`).then(res => {
-    loading.value = false
-    devlists.value = res.data
-    selection.value = []
+let devicesRequest = 0
+const getDevices = async() => {
+  const request = ++devicesRequest
+  loading.value = true
+  clearSelection()
+  try {
+    // /groups is permission-filtered; /devs also enforces each group's permissions.
+    const scope = group.value === ALL_GROUPS ? groups.value : [group.value]
+    const responses = await Promise.all(scope.map(value => deviceListQueue.run(() => {
+      if (request !== devicesRequest) return { data: [] }
+      return axios.get('/devs', { params: { group: value }, timeout: 15000 })
+    })))
+    if (request !== devicesRequest) return
+    devlists.value = responses.flatMap(response => response.data)
     handleSearch()
-  }).catch(() => {
-    router.push('/login')
-  })
+  } catch (error) {
+    if (request !== devicesRequest) return
+    devlists.value = []
+    handleSearch()
+    handleLoadError(error)
+  } finally {
+    if (request === devicesRequest) loading.value = false
+  }
+}
+
+const changeGroup = () => {
+  getDevices()
+  getHistory()
 }
 
 const handleRefresh = () => {
@@ -245,10 +309,10 @@ const handleRefresh = () => {
 
 const handleSelection = (sel) => selection.value = sel
 
-const connectDevice = (devid) => {
-  let url = `/rtty/${devid}`
-  if (group.value)
-    url += `?group=${group.value}`
+const connectDevice = (device) => {
+  let url = `/rtty/${encodeURIComponent(device.id)}`
+  if (device.group)
+    url += `?group=${encodeURIComponent(device.group)}`
   window.open(url)
 }
 
@@ -282,11 +346,19 @@ const saveNote = () => {
 }
 
 // Device history
+let historyRequest = 0
 const getHistory = () => {
-  const params = group.value ? `?group=${group.value}` : ''
-  axios.get(`/device-history${params}`).then(res => {
+  const request = ++historyRequest
+  const params = group.value && group.value !== ALL_GROUPS ? `?group=${encodeURIComponent(group.value)}` : ''
+  axios.get(`/device-history${params}`, { timeout: 15000 }).then(res => {
+    if (request !== historyRequest) return
     historyList.value = res.data || []
     filterHistory()
+  }).catch(error => {
+    if (request !== historyRequest) return
+    historyList.value = []
+    filterHistory()
+    handleLoadError(error)
   })
 }
 
@@ -334,6 +406,15 @@ onMounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+}
+
+.selection-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 12px;
+  font-size: 14px;
 }
 
 .pagination {

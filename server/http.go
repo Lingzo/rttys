@@ -250,6 +250,9 @@ func httpReadRequest(conn net.Conn, br *bufio.Reader, head *bytebufferpool.ByteB
 }
 
 func httpProxyRedirect(a *APIServer, c *gin.Context, group string) {
+	if !a.requireGroup(c, group) {
+		return
+	}
 	srv := a.srv
 	cfg := &srv.cfg
 

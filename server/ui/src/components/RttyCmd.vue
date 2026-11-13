@@ -1,208 +1,260 @@
 <template>
-  <el-dialog v-model="cmdModal" :title="$t('Execute command')" width="500">
-    <el-form ref="cmdForm" :model="cmdData" :rules="cmdRuleValidate" :label-width="100" label-position="left">
+  <el-dialog v-model="cmdModal" :title="$t('Execute command')" width="680px">
+    <el-form ref="cmdForm" :model="cmdData" :rules="cmdRuleValidate" label-width="100px" label-position="left">
       <el-form-item :label="$t('Username')" prop="username">
-        <el-input v-model="cmdData.username"/>
+        <el-input v-model="cmdData.username" />
       </el-form-item>
       <el-form-item :label="$t('Command')" prop="cmd">
-        <el-input v-model.trim="cmdData.cmd"/>
-      </el-form-item>
-      <el-form-item :label="$t('Parameter')" prop="params">
-        <el-tag v-for="tag in cmdData.params" :key="tag" closable @close="delCmdParam(tag)">{{ tag }}</el-tag>
-        <el-input v-if="inputParamVisible" style="width: 90px; margin-left: 10px;" v-model="inputParamValue"
-              ref="inputParam" size="small" @keyup.enter="handleInputParamConfirm" @blur="handleInputParamConfirm"/>
-        <el-button v-else style="width: 40px; margin-left: 10px;" size="small" icon="plus" type="primary" @click="showInputParam"/>
-      </el-form-item>
-      <el-form-item :label="$t('Wait Time')" prop="wait">
-        <el-input v-model.number="cmdData.wait" placeholder="30">
-          <template #append>s</template>
-        </el-input>
+        <el-input v-model="cmdData.cmd" type="textarea" :rows="10" :placeholder="t('cmd.scriptPlaceholder')" />
       </el-form-item>
     </el-form>
+    <el-alert :title="t('cmd.shellHint')" type="info" :closable="false" />
     <template #footer>
+      <el-button @click="showHistory">{{ t('cmd.history') }}</el-button>
       <el-button @click="cmdModal = false">{{ $t('Cancel') }}</el-button>
-      <el-button type="primary" @click="doCmd">{{ $t('OK') }}</el-button>
+      <el-button type="primary" :loading="submitting" @click="doCmd">{{ $t('OK') }}</el-button>
     </template>
   </el-dialog>
-  <el-dialog v-model="cmdStatus.modal" :title="$t('Status of executive command')" :width="800"
-    :show-close="false" :close-on-press-escape="false" :close-on-click-modal="false">
-    <el-progress text-inside :stroke-width="20" :percentage="cmdStatusPercent"/>
-    <p>{{ $t('cmd-status-total', {count: cmdStatus.total}) }}</p>
-    <p>{{ $t('cmd-status-fail', {count: cmdStatus.fail}) }}</p>
-    <template #footer>
-      <el-button type="primary" :disabled="cmdStatus.execing > 0" @click="showCmdResp">{{ $t('OK') }}</el-button>
-      <el-button type="danger" :disabled="cmdStatus.execing === 0" @click="ignoreCmdResp">{{ $t('Ignore') }}</el-button>
+  <el-dialog v-model="historyModal" :title="t('cmd.history')" width="min(1100px, 95vw)">
+    <p>{{ t('cmd.historyHint') }}</p>
+    <el-alert v-if="!persistence.saved" :title="t('cmd.unsaved')" type="warning" :closable="false" />
+    <p>{{ t('cmd.storageUsage', { count: history.length, size: (persistence.bytes / 1024).toFixed(1) }) }}</p>
+    <el-alert v-if="history.length >= 100 || persistence.bytes > 4 * 1024 * 1024" :title="t('cmd.largeHistory')" type="warning" :closable="false" />
+    <el-space wrap style="margin-bottom: 16px">
+      <el-select v-model="selectedId" style="width: 400px">
+        <el-option v-for="run in history" :key="run.id" :value="run.id"
+          :label="`${new Date(run.started).toLocaleString()} · ${run.script.slice(0, 60)}`" />
+      </el-select>
+      <el-button :disabled="!selectedRun || pendingCount > 0" @click="deleteRun">{{ t('cmd.deleteRecord') }}</el-button>
+      <el-button :disabled="!history.length" @click="exportHistory">{{ t('cmd.exportHistory') }}</el-button>
+      <el-button :disabled="!history.some(run => !run.responses.some(isUnfinished))" @click="clearCompleted">{{ t('cmd.clearCompleted') }}</el-button>
+    </el-space>
+    <template v-if="selectedRun">
+      <pre class="script">{{ selectedRun.script }}</pre>
+      <p>{{ t('cmd.progress', { done: selectedRun.responses.length - pendingCount, total: selectedRun.responses.length }) }}</p>
+      <el-space wrap style="margin-bottom: 16px">
+        <el-input v-model="keyword" clearable :placeholder="t('cmd.filterPlaceholder')" style="width: 320px" />
+        <el-select v-model="statusFilter" style="width: 150px">
+          <el-option :label="t('cmd.all')" value="all" />
+          <el-option :label="t('cmd.success')" value="success" />
+          <el-option :label="t('cmd.failed')" value="failed" />
+          <el-option :label="t('cmd.pending')" value="pending" />
+          <el-option :label="t('cmd.queued')" value="queued" />
+        </el-select>
+        <el-input v-model="lineFilter" clearable :placeholder="t('cmd.lineFilter')" style="width: 260px" />
+      </el-space>
+      <el-table :data="filteredResponses" row-key="key" :empty-text="$t('No Response')">
+        <el-table-column type="expand" width="40">
+          <template #default="{ row }">
+            <p>{{ $t('Error Code') }}: {{ row.err ?? '—' }} · {{ $t('Error Message') }}: {{ row.msg || '—' }}</p>
+            <p>{{ $t('Stdout') }}</p>
+            <pre class="output">{{ filterLines(row.stdout) }}</pre>
+            <p>{{ $t('Stderr') }}</p>
+            <pre class="output">{{ filterLines(row.stderr) }}</pre>
+          </template>
+        </el-table-column>
+        <el-table-column prop="id" :label="$t('Device ID')" min-width="180" />
+        <el-table-column prop="group" :label="$t('Group')" min-width="100" />
+        <el-table-column :label="t('cmd.status')" width="110">
+          <template #default="{ row }">{{ t(`cmd.${row.state}`) }}</template>
+        </el-table-column>
+        <el-table-column :label="$t('Status Code')" width="100">
+          <template #header><span :title="t('cmd.exitCodeHint')">{{ $t('Status Code') }}</span></template>
+          <template #default="{ row }">{{ row.code ?? '—' }}</template>
+        </el-table-column>
+        <el-table-column :label="t('cmd.summary')" min-width="300">
+          <template #default="{ row }">
+            <div class="summary" :class="{ failed: row.state === 'failed' }">{{ outputSummary(row) }}</div>
+          </template>
+        </el-table-column>
+      </el-table>
     </template>
-  </el-dialog>
-  <el-dialog v-model="cmdStatus.respModal" :title="$t('Response of executive command')" :width="800">
-    <el-table :data="cmdStatus.responses" :empty-text="$t('No Response')">
-      <el-table-column type="expand" width="50">
-        <template #default="{ row }">
-          <p>{{ $t('Stdout') + ':' }}</p>
-          <el-input type="textarea" :value="row.stdout" readonly :autosize="{minRows: 1, maxRows: 20}"/>
-          <p style="margin-top: 10px">{{ $t('Stderr') + ':' }}</p>
-          <el-input type="textarea" :value="row.stderr" readonly :autosize="{minRows: 1, maxRows: 20}"/>
-        </template>
-      </el-table-column>
-      <el-table-column type="index" label="#" width="100" />
-      <el-table-column prop="id" :label="$t('Device ID')" width="200" />
-      <el-table-column prop="code" :label="$t('Status Code')" width="70" />
-      <el-table-column prop="err" :label="$t('Error Code')" width="70" />
-      <el-table-column prop="msg" :label="$t('Error Message')" width="200" />
-    </el-table>
+    <el-empty v-else :description="t('cmd.noHistory')" />
   </el-dialog>
 </template>
 
 <script setup>
-import { ref, reactive, computed, nextTick, useTemplateRef } from 'vue'
+import { ref, reactive, computed, useTemplateRef } from 'vue'
+import { useCommandHistory } from '../commandHistory'
+import { commandQueue, commandPayloadSize } from '../commandSupport'
 import { useI18n } from 'vue-i18n'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import axios from 'axios'
 
 const { t } = useI18n()
-
-const props = defineProps({
-  selection: Array
-})
+const props = defineProps({ selection: Array })
+const { history, persistence, flush } = useCommandHistory(t)
+const submitting = ref(false)
 
 const cmdForm = useTemplateRef('cmdForm')
-const inputParam = useTemplateRef('inputParam')
-
 const cmdModal = ref(false)
-const inputParamVisible = ref(false)
-const inputParamValue = ref('')
-
-const cmdStatus = reactive({
-  total: 0,
-  modal: false,
-  execing: 0,
-  fail: 0,
-  respModal: false,
-  responses: []
-})
-
-const cmdData = reactive({
-  username: '',
-  cmd: '',
-  params: [],
-  currentParam: '',
-  wait: 30
-})
-
+const historyModal = ref(false)
+const selectedId = ref(history.value[0]?.id)
+const keyword = ref('')
+const lineFilter = ref('')
+const statusFilter = ref('all')
+const cmdData = reactive({ username: '', cmd: '' })
 const cmdRuleValidate = {
-  username: [{required: true, message: t('username is required')}],
-  cmd: [{required: true, message: t('command is required')}],
-  wait: [{validator: (rule, value, callback) => {
-    if (!value) {
-      callback()
-      return
-    }
-
-    if (!Number.isInteger(value) || value < 0 || value > 30) {
-      callback(new Error(t('must be an integer between 0 and 30')))
-    }
-
-    callback()
-  }}]
+  username: [{ required: true, whitespace: true, message: t('username is required') }],
+  cmd: [{ required: true, whitespace: true, message: t('command is required') }]
 }
-
-const cmdStatusPercent = computed(() => {
-  if (cmdStatus.total === 0)
-    return 0
-  return (cmdStatus.total - cmdStatus.execing) / cmdStatus.total * 100
+const selectedRun = computed(() => history.value.find(run => run.id === selectedId.value))
+const isUnfinished = (row) => row.state === 'pending' || row.state === 'queued'
+const pendingCount = computed(() => selectedRun.value?.responses.filter(isUnfinished).length || 0)
+const filteredResponses = computed(() => {
+  const search = keyword.value.toLowerCase()
+  return (selectedRun.value?.responses || []).filter(row =>
+    (statusFilter.value === 'all' || row.state === statusFilter.value) &&
+    [row.id, row.group, row.stdout, row.stderr, row.msg, row.code, row.err]
+      .some(value => String(value ?? '').toLowerCase().includes(search))
+  )
 })
+const filterLines = (value = '') => {
+  const search = lineFilter.value.toLowerCase()
+  return search ? value.split('\n').filter(line => line.toLowerCase().includes(search)).join('\n') : value
+}
+const outputSummary = (row) => {
+  const output = row.stdout?.trim() || (row.state === 'failed' ? row.stderr?.trim() || row.msg : '')
+  if (!output) return t(row.state === 'queued' ? 'cmd.queued' : row.state === 'pending' ? 'cmd.waiting' : 'cmd.noOutput')
+  const filtered = filterLines(output)
+  return filtered.split('\n').find(line => line.trim()) || t('cmd.noMatchingOutput')
+}
+const decodeOutput = (value = '') => new TextDecoder().decode(Uint8Array.from(window.atob(value), ch => ch.charCodeAt(0)))
 
+const showHistory = () => {
+  cmdModal.value = false
+  historyModal.value = true
+}
 const showCmdForm = () => {
-  if (props.selection.length < 1) {
+  if (!props.selection?.length) {
     ElMessage.error(t('Please select the devices you want to operate'))
     return
   }
   cmdModal.value = true
 }
-
-const delCmdParam = (tag) => cmdData.params.splice(cmdData.params.indexOf(tag), 1)
-
-const showInputParam = () => {
-  inputParamVisible.value = true
-  nextTick(() => inputParam.value.focus())
+const deleteRun = () => {
+  if (pendingCount.value) return
+  history.value = history.value.filter(run => run.id !== selectedId.value)
+  selectedId.value = history.value[0]?.id
+  flush()
 }
 
-const handleInputParamConfirm = () => {
-  const value = inputParamValue.value
-  if (value) {
-    cmdData.params.push(value)
+const exportHistory = () => {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(history.value, null, 2)], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = `rttys-command-history-${Date.now()}.json`
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+const clearCompleted = async() => {
+  const confirmed = await ElMessageBox.confirm(t('cmd.confirmClear'), t('cmd.clearCompleted'), { type: 'warning' }).then(() => true).catch(() => false)
+  if (!confirmed) return
+  history.value = history.value.filter(run => run.responses.some(isUnfinished))
+  if (!history.value.some(run => run.id === selectedId.value)) selectedId.value = history.value[0]?.id
+  flush()
+}
+
+const doCmd = async() => {
+  if (submitting.value) return
+  submitting.value = true
+  try {
+    await prepareCmd()
+  } finally {
+    submitting.value = false
   }
-  inputParamVisible.value = false
-  inputParamValue.value = ''
 }
-
-const doCmd = () => {
-  cmdForm.value.validate(valid => {
-    if (valid) {
-      const selection = props.selection.filter(item => item.proto > 4)
-
-      cmdModal.value = false
-      cmdStatus.modal = true
-      cmdStatus.total = selection.length
-      cmdStatus.execing = selection.length
-      cmdStatus.fail = 0
-      cmdStatus.responses = []
-
-      selection.forEach(item => {
-        const data = {
-          username: cmdData.username,
-          cmd: cmdData.cmd,
-          params: cmdData.params
-        }
-
-        axios.post(`/cmd/${item.id}?group=${item.group}&wait=${cmdData.wait}`, data).then((response) => {
-          if (cmdData.wait === 0) {
-            cmdStatus.responses.push({
-              err: 0,
-              msg: '',
-              id: item.id,
-              code: 0,
-              stdout: '',
-              stderr: ''
-            })
-          } else {
-            const resp = response.data
-
-            if (resp.err && resp.err !== 0) {
-              cmdStatus.fail++
-              resp.stdout = ''
-              resp.stderr = ''
-            } else {
-              resp.stdout = window.atob(resp.stdout || '')
-              resp.stderr = window.atob(resp.stderr || '')
-            }
-
-            resp.id = item.id
-            cmdStatus.responses.push(resp)
-          }
-          cmdStatus.execing--
-        })
-      })
-    }
+const prepareCmd = async() => {
+  if (!await cmdForm.value.validate().catch(() => false)) return
+  const selection = props.selection.map(item => ({ id: item.id, group: item.group, proto: item.proto }))
+  if (!selection.length) return
+  const script = cmdData.cmd
+  const username = cmdData.username
+  if (script.includes('\0') || username.includes('\0')) {
+    ElMessage.error(t('cmd.invalidScript'))
+    return
+  }
+  if (commandPayloadSize(username, script) > 65535) {
+    ElMessage.error(t('cmd.scriptTooLarge'))
+    return
+  }
+  const confirmed = await ElMessageBox.confirm(t('devices.confirmExecution', {
+    count: selection.length, groups: new Set(selection.map(item => item.group || '')).size
+  }), t('Execute command'), { type: 'warning' }).then(() => true).catch(() => false)
+  if (!confirmed) return
+  // Never overwrite an earlier batch, including one whose requests are still running.
+  const run = reactive({
+    id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    started: Date.now(),
+    script,
+    username,
+    responses: selection.map((item, index) => ({
+      ...item, key: String(index), state: 'queued', stdout: '', stderr: '', msg: ''
+    }))
   })
+  history.value.unshift(run)
+  selectedId.value = run.id
+  keyword.value = ''
+  lineFilter.value = ''
+  statusFilter.value = 'all'
+  showHistory()
+  // Queue outside the HTTP timeout: a device's timeout starts only when dispatched.
+  Promise.allSettled(run.responses.map(row => commandQueue.run(async() => {
+    row.state = 'pending'
+    try {
+      if (row.proto <= 4) throw new Error(t('cmd.unsupported'))
+      const { data } = await axios.post(`/cmd/${encodeURIComponent(row.id)}`, {
+        username: run.username,
+        cmd: 'sh',
+        params: ['-c', run.script]
+      }, { params: { group: row.group, wait: 30 }, timeout: 40000 })
+      if (!data || typeof data !== 'object' || (!data.err && typeof data.code !== 'number')) {
+        throw new Error(t('cmd.invalidResponse'))
+      }
+      Object.assign(row, {
+        code: data.code,
+        err: data.err,
+        msg: data.msg || '',
+        stdout: decodeOutput(data.stdout),
+        stderr: decodeOutput(data.stderr),
+        state: data.err || data.code !== 0 ? 'failed' : 'success'
+      })
+    } catch (error) {
+      row.state = 'failed'
+      row.msg = error.response?.data?.error || error.message
+      if (error.response?.status === 401) commandQueue.clear(new Error(t('cmd.sessionExpired')))
+    }
+  }).catch(error => {
+    row.state = 'failed'
+    row.msg = error.message
+  }))).then(flush)
 }
 
-const resetCmdData = () => cmdForm.value.resetFields()
-
-const ignoreCmdResp = () => {
-  cmdStatus.execing = 0
-  cmdStatus.respModal = true
-  cmdStatus.modal = false
-}
-
-const showCmdResp = () => {
-  cmdStatus.modal = false
-  if (cmdStatus.responses.length > 0)
-    cmdStatus.respModal = true
-}
-
-defineExpose({
-  showCmdForm,
-  resetCmdData
-})
+defineExpose({ showCmdForm, showHistory, resetCmdData: () => cmdForm.value?.resetFields() })
 </script>
+
+<style scoped>
+.summary {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: monospace;
+}
+.summary.failed {
+  color: var(--el-color-danger);
+}
+.script, .output {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 360px;
+  overflow: auto;
+  padding: 12px;
+  background: var(--rttys-bg-primary, #1a1b2e);
+  color: var(--rttys-text-primary, #e0e0e0);
+}
+:deep(.el-table__expanded-cell) {
+  background: var(--rttys-bg-primary, #1a1b2e);
+  color: var(--rttys-text-primary, #e0e0e0);
+  padding: 12px;
+}
+</style>

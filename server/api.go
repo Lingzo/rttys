@@ -197,6 +197,19 @@ func getSessionInfo(c *gin.Context) *SessionInfo {
 	return nil
 }
 
+// requireGroup authorizes the operation itself, not just device discovery.
+func (a *APIServer) requireGroup(c *gin.Context, group string) bool {
+	if !a.srv.cfg.LocalAuth && isLocalRequest(c) {
+		return true
+	}
+	session := getSessionInfo(c)
+	if session != nil && (session.Role == "admin" || (a.srv.db != nil && a.srv.db.IsUserAllowedGroup(session.UserID, session.Role, group))) {
+		return true
+	}
+	c.AbortWithStatus(http.StatusForbidden)
+	return false
+}
+
 func (a *APIServer) callUserHookUrl(c *gin.Context) bool {
 	cfg := &a.srv.cfg
 
@@ -250,6 +263,9 @@ func (a *APIServer) callUserHookUrl(c *gin.Context) bool {
 }
 
 func (a *APIServer) handleConnect(c *gin.Context) {
+	if !a.requireGroup(c, c.Query("group")) {
+		return
+	}
 	if !a.callUserHookUrl(c) {
 		c.Status(http.StatusForbidden)
 		return
@@ -378,6 +394,9 @@ func (a *APIServer) handleDevs(c *gin.Context) {
 }
 
 func (a *APIServer) handleDev(c *gin.Context) {
+	if !a.requireGroup(c, c.Query("group")) {
+		return
+	}
 	if dev := a.srv.GetDevice(c.Query("group"), c.Param("devid")); dev != nil {
 		info := &DeviceInfo{
 			ID:        dev.id,
@@ -397,6 +416,9 @@ func (a *APIServer) handleDev(c *gin.Context) {
 }
 
 func (a *APIServer) handleCmd(c *gin.Context) {
+	if !a.requireGroup(c, c.Query("group")) {
+		return
+	}
 	if !a.callUserHookUrl(c) {
 		c.Status(http.StatusForbidden)
 		return
@@ -404,9 +426,14 @@ func (a *APIServer) handleCmd(c *gin.Context) {
 
 	cmdInfo := &CommandReqInfo{}
 
-	err := c.BindJSON(&cmdInfo)
-	if err != nil || cmdInfo.Cmd == "" || cmdInfo.Username == "" {
+	// Allow JSON escaping overhead, but do not accept unbounded request bodies.
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1024*1024)
+	if err := c.ShouldBindJSON(cmdInfo); err != nil {
 		cmdErrResp(c, rttyCmdErrInvalid)
+		return
+	}
+	if code := commandValidationError(cmdInfo); code != 0 {
+		cmdErrResp(c, code)
 		return
 	}
 
@@ -459,7 +486,7 @@ func (a *APIServer) handleCmd(c *gin.Context) {
 }
 
 func (a *APIServer) handleWeb(c *gin.Context) {
-	httpProxyRedirect(a, c, "")
+	httpProxyRedirect(a, c, c.Query("group"))
 }
 
 func (a *APIServer) handleWeb2(c *gin.Context) {

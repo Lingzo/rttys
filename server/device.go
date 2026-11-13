@@ -509,14 +509,16 @@ func handleCmdMsg(dev *Device, data []byte) error {
 		return fmt.Errorf("parse command resp attrs error: %v", err)
 	}
 
-	attrs["devid"] = dev.id
-
+	if attrs == nil {
+		return fmt.Errorf("invalid command response attrs")
+	}
 	if val, ok := dev.commands.Load(info.Token); ok {
 		req := val.(*CommandReq)
-		req.acked = true
-		req.result = info.Attrs
-		req.c.JSON(http.StatusOK, attrs)
-		req.cancel()
+		select {
+		case req.result <- info.Attrs:
+		default:
+			// Ignore duplicate/late replies; never block the device reader.
+		}
 	}
 
 	return nil
