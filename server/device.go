@@ -233,7 +233,7 @@ func (dev *Device) Close(srv *RttyServer) {
 
 		// Record device offline time in history
 		if srv.db != nil {
-			srv.db.RecordDeviceOffline(dev.id)
+			srv.db.RecordDeviceOffline(dev.group, dev.id)
 		}
 
 		srv.DelDevice(dev)
@@ -407,6 +407,14 @@ func handleLoginMsg(dev *Device, data []byte) error {
 
 	if val, loaded := dev.pending.LoadAndDelete(sid); loaded {
 		user := val.(*User)
+		user.mu.Lock()
+		defer user.mu.Unlock()
+		if user.closed.Load() {
+			if code == 0 {
+				dev.WriteMsg(proto.MsgTypeLogout, sid)
+			}
+			return nil
+		}
 
 		ok := code == 0
 		errCode := 0
@@ -426,6 +434,9 @@ func handleLoginMsg(dev *Device, data []byte) error {
 		}
 
 		user.pending <- ok
+	} else if code == 0 {
+		// A cancelled/timed-out login must not leave an orphan terminal.
+		dev.WriteMsg(proto.MsgTypeLogout, sid)
 	}
 
 	return nil

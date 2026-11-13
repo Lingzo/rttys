@@ -54,6 +54,14 @@ func handleFileMsg(cli *RttyClient, data []byte) error {
 	}
 
 	s := val.(*TermSession)
+	s.fileMu.Lock()
+	defer s.fileMu.Unlock()
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return nil
+	}
 
 	data = data[33:]
 

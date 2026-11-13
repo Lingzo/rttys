@@ -41,6 +41,7 @@ type RttyClient struct {
 	lastHeartbeat    time.Time
 	waitingHeartbeat bool
 	mu               sync.Mutex
+	closed           bool
 
 	msg *proto.MsgReaderWriter
 }
@@ -59,7 +60,10 @@ var msgHandlers = map[byte]func(*RttyClient, []byte) error{
 
 func (cli *RttyClient) Run() {
 	for {
-		cli.run()
+		// Each attempt owns its transport and sessions. Late command/terminal
+		// goroutines from an old connection can never write to a new one.
+		attempt := &RttyClient{cfg: cli.cfg}
+		attempt.run()
 
 		if !cli.cfg.reconnect {
 			break
@@ -132,7 +136,9 @@ func (cli *RttyClient) run() {
 			return
 		}
 
+		cli.mu.Lock()
 		cli.waitingHeartbeat = false
+		cli.mu.Unlock()
 	}
 }
 
@@ -196,7 +202,13 @@ func (cli *RttyClient) ReadMsg() (byte, []byte, error) {
 }
 
 func (cli *RttyClient) WriteMsg(typ byte, data ...any) error {
-	return cli.msg.Write(typ, data...)
+	cli.mu.Lock()
+	closed, msg := cli.closed, cli.msg
+	cli.mu.Unlock()
+	if closed || msg == nil {
+		return net.ErrClosed
+	}
+	return msg.Write(typ, data...)
 }
 
 func (cli *RttyClient) Register() error {
@@ -227,26 +239,25 @@ func (cli *RttyClient) Register() error {
 
 func (cli *RttyClient) Close() {
 	cli.mu.Lock()
+	if cli.closed {
+		cli.mu.Unlock()
+		return
+	}
+	cli.closed = true
 	cli.waitingHeartbeat = false
 	if cli.heartbeatTimer != nil {
 		cli.heartbeatTimer.Stop()
 		cli.heartbeatTimer = nil
 	}
+	conn := cli.conn
 	cli.mu.Unlock()
+	// Close before cleanup to unblock pending writes and heartbeat callbacks.
+	if conn != nil {
+		conn.Close()
+	}
 
 	cli.sessions.Range(func(key, value any) bool {
-		s := value.(*TermSession)
-
-		s.mu.Lock()
-		if s.timer != nil {
-			s.timer.Stop()
-			s.timer = nil
-		}
-		s.mu.Unlock()
-
-		s.term.Close()
-		s.fc.reset()
-		cli.sessions.Delete(key)
+		value.(*TermSession).close(cli)
 		return true
 	})
 
@@ -261,12 +272,22 @@ func (cli *RttyClient) startHeartbeat() {
 	cli.mu.Lock()
 	defer cli.mu.Unlock()
 
+	if cli.closed {
+		return
+	}
 	cli.lastHeartbeat = time.Time{}
+	cli.waitingHeartbeat = false
 
 	heartbeatInterval := time.Duration(cli.cfg.heartbeat) * time.Second
 
 	cli.heartbeatTimer = time.AfterFunc(heartbeatInterval, func() {
+		cli.mu.Lock()
+		if cli.closed {
+			cli.mu.Unlock()
+			return
+		}
 		if cli.waitingHeartbeat {
+			cli.mu.Unlock()
 			log.Error().Msg("heartbeat timeout")
 			cli.conn.Close()
 			return
@@ -276,18 +297,27 @@ func (cli *RttyClient) startHeartbeat() {
 
 		if elapsed < heartbeatInterval {
 			cli.heartbeatTimer.Reset(heartbeatInterval - elapsed)
+			cli.mu.Unlock()
 		} else {
+			cli.lastHeartbeat = time.Now()
+			cli.waitingHeartbeat = true
+			cli.mu.Unlock()
 			uptime, _ := host.Uptime()
 
 			bb := bytebufferpool.Get()
 			defer bytebufferpool.Put(bb)
 
 			putMsgAttr(bb, proto.MsgHeartbeatAttrUptime, uint32(uptime))
-			cli.WriteMsg(proto.MsgTypeHeartbeat, bb)
+			if err := cli.WriteMsg(proto.MsgTypeHeartbeat, bb); err != nil {
+				cli.conn.Close()
+				return
+			}
 
-			cli.lastHeartbeat = time.Now()
-			cli.waitingHeartbeat = true
-			cli.heartbeatTimer.Reset(rttyHeartbeatTimeout)
+			cli.mu.Lock()
+			if !cli.closed {
+				cli.heartbeatTimer.Reset(rttyHeartbeatTimeout)
+			}
+			cli.mu.Unlock()
 			log.Debug().Msg("send msg: heartbeat")
 		}
 	})
@@ -312,7 +342,15 @@ func handleLoginMsg(cli *RttyClient, data []byte) error {
 	var retCode byte
 
 	cli.mu.Lock()
-	if cli.ntty == rttyTermLimit {
+	if cli.closed {
+		cli.mu.Unlock()
+		return net.ErrClosed
+	}
+	if _, exists := cli.sessions.Load(sid); exists {
+		cli.mu.Unlock()
+		return fmt.Errorf("duplicate session: %s", sid)
+	}
+	if cli.ntty >= rttyTermLimit {
 		log.Error().Msgf("maximum number of TTYs reached: %d", cli.ntty)
 		retCode = 1
 	} else {
@@ -348,19 +386,8 @@ func handleLoginMsg(cli *RttyClient, data []byte) error {
 func handleLogoutMsg(cli *RttyClient, data []byte) error {
 	sid := string(data)
 
-	if val, loaded := cli.sessions.LoadAndDelete(sid); loaded {
-		log.Info().Msgf("delete tty %s", sid)
-		s := val.(*TermSession)
-
-		s.term.Close()
-
-		s.mu.Lock()
-		if s.timer != nil {
-			s.timer.Stop()
-			s.timer = nil
-		}
-		cli.ntty--
-		s.mu.Unlock()
+	if val, loaded := cli.sessions.Load(sid); loaded {
+		val.(*TermSession).close(cli)
 	} else {
 		log.Error().Msgf("tty session %s not found", sid)
 		return nil
@@ -423,12 +450,15 @@ func handleAckMsg(cli *RttyClient, data []byte) error {
 }
 
 type TermSession struct {
-	cli   *RttyClient
-	sid   string
-	term  *Terminal
-	timer *time.Timer
-	mu    sync.Mutex
-	fc    *RttyFileContext
+	cli    *RttyClient
+	sid    string
+	term   *Terminal
+	timer  *time.Timer
+	mu     sync.Mutex
+	fc     *RttyFileContext
+	fileMu sync.Mutex
+	once   sync.Once
+	closed bool // guarded by mu
 }
 
 func (s *TermSession) Write(buf []byte) (int, error) {
@@ -436,11 +466,23 @@ func (s *TermSession) Write(buf []byte) (int, error) {
 
 	s.active()
 
-	if s.fc.detect(buf) {
+	s.fileMu.Lock()
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		s.fileMu.Unlock()
+		return 0, net.ErrClosed
+	}
+	detected := s.fc.detect(buf)
+	s.fileMu.Unlock()
+	if detected {
 		return length, nil
 	}
 
-	s.cli.WriteMsg(proto.MsgTypeTermData, s.sid, buf)
+	if err := s.cli.WriteMsg(proto.MsgTypeTermData, s.sid, buf); err != nil {
+		return 0, err
+	}
 
 	s.term.WaitAck(length)
 
@@ -449,9 +491,13 @@ func (s *TermSession) Write(buf []byte) (int, error) {
 
 func (s *TermSession) Run(cli *RttyClient) {
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	s.timer = time.AfterFunc(rttyTermTimeout, func() {
 		log.Info().Msgf("tty %s inactive over %v, now kill it", s.sid, rttyTermTimeout)
-		s.term.Close()
+		s.close(cli)
 	})
 	s.mu.Unlock()
 
@@ -469,23 +515,34 @@ func (s *TermSession) active() {
 }
 
 func (s *TermSession) close(cli *RttyClient) {
-	if _, loaded := cli.sessions.LoadAndDelete(s.sid); !loaded {
-		return
-	}
+	s.once.Do(func() {
+		cli.mu.Lock()
+		removed := cli.sessions.CompareAndDelete(s.sid, s)
+		if removed {
+			cli.ntty--
+		}
+		cli.mu.Unlock()
 
-	cli.WriteMsg(proto.MsgTypeLogout, s.sid)
-
-	s.term.Close()
-
-	s.mu.Lock()
-	if s.timer != nil {
-		s.timer.Stop()
-		s.timer = nil
-	}
-	cli.ntty--
-	s.mu.Unlock()
-
-	log.Info().Msgf("delete tty %s", s.sid)
+		s.mu.Lock()
+		s.closed = true
+		if s.timer != nil {
+			s.timer.Stop()
+			s.timer = nil
+		}
+		s.mu.Unlock()
+		if s.term != nil {
+			s.term.Close()
+		}
+		s.fileMu.Lock()
+		if s.fc != nil {
+			s.fc.reset()
+		}
+		s.fileMu.Unlock()
+		if removed {
+			cli.WriteMsg(proto.MsgTypeLogout, s.sid)
+		}
+		log.Info().Msgf("delete tty %s", s.sid)
+	})
 }
 
 func putMsgAttr(bb *bytebufferpool.ByteBuffer, attrType byte, val any) {

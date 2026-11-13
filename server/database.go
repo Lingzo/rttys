@@ -33,6 +33,7 @@ type DBUser struct {
 }
 
 type DeviceNote struct {
+	GroupName string `json:"group"`
 	DevID     string `json:"devid"`
 	Note      string `json:"note"`
 	UpdatedAt string `json:"updated_at"`
@@ -60,6 +61,7 @@ type BackupUser struct {
 }
 
 type BackupData struct {
+	FormatVersion int               `json:"format_version"`
 	Version       string            `json:"version"`
 	Timestamp     string            `json:"timestamp"`
 	Users         []BackupUser      `json:"users"`
@@ -152,7 +154,10 @@ func (d *Database) migrate() error {
 
 		PRAGMA foreign_keys = ON;
 	`)
-	return err
+	if err != nil {
+		return err
+	}
+	return d.migrateDeviceIdentity()
 }
 
 // --- User management ---
@@ -413,14 +418,14 @@ func (d *Database) GetAllowedGroups(userID int64, role string) ([]string, error)
 // --- Device notes ---
 
 // GetDeviceNote returns the note for a device.
-func (d *Database) GetDeviceNote(devid string) string {
+func (d *Database) GetDeviceNote(group, devid string) string {
 	var note string
-	d.db.QueryRow("SELECT note FROM device_notes WHERE devid = ?", devid).Scan(&note)
+	d.db.QueryRow("SELECT note FROM device_notes WHERE group_name = ? AND devid = ?", group, devid).Scan(&note)
 	return note
 }
 
 // GetDeviceNotes returns notes for multiple devices.
-func (d *Database) GetDeviceNotes(devids []string) map[string]string {
+func (d *Database) GetDeviceNotes(group string, devids []string) map[string]string {
 	notes := make(map[string]string)
 	if len(devids) == 0 {
 		return notes
@@ -429,7 +434,7 @@ func (d *Database) GetDeviceNotes(devids []string) map[string]string {
 	// Use individual queries to avoid SQL injection with IN clause
 	for _, id := range devids {
 		var note string
-		if err := d.db.QueryRow("SELECT note FROM device_notes WHERE devid = ?", id).Scan(&note); err == nil {
+		if err := d.db.QueryRow("SELECT note FROM device_notes WHERE group_name = ? AND devid = ?", group, id).Scan(&note); err == nil {
 			notes[id] = note
 		}
 	}
@@ -437,18 +442,18 @@ func (d *Database) GetDeviceNotes(devids []string) map[string]string {
 }
 
 // SetDeviceNote sets or updates the note for a device.
-func (d *Database) SetDeviceNote(devid, note string) error {
+func (d *Database) SetDeviceNote(group, devid, note string) error {
 	_, err := d.db.Exec(`
-		INSERT INTO device_notes (devid, note, updated_at) VALUES (?, ?, CURRENT_TIMESTAMP)
-		ON CONFLICT(devid) DO UPDATE SET note = excluded.note, updated_at = CURRENT_TIMESTAMP`,
-		devid, note,
+		INSERT INTO device_notes (group_name, devid, note, updated_at) VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+		ON CONFLICT(group_name, devid) DO UPDATE SET note = excluded.note, updated_at = CURRENT_TIMESTAMP`,
+		group, devid, note,
 	)
 	return err
 }
 
 // GetAllDeviceNotes returns all stored device notes.
 func (d *Database) GetAllDeviceNotes() ([]DeviceNote, error) {
-	rows, err := d.db.Query("SELECT devid, note, updated_at FROM device_notes ORDER BY devid")
+	rows, err := d.db.Query("SELECT group_name, devid, note, updated_at FROM device_notes ORDER BY group_name, devid")
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +462,7 @@ func (d *Database) GetAllDeviceNotes() ([]DeviceNote, error) {
 	var notes []DeviceNote
 	for rows.Next() {
 		var note DeviceNote
-		if err := rows.Scan(&note.DevID, &note.Note, &note.UpdatedAt); err != nil {
+		if err := rows.Scan(&note.GroupName, &note.DevID, &note.Note, &note.UpdatedAt); err != nil {
 			return nil, err
 		}
 		notes = append(notes, note)
@@ -473,7 +478,7 @@ func (d *Database) RecordDeviceOnline(devid, description, group string) {
 	_, err := d.db.Exec(`
 		INSERT INTO device_history (devid, description, group_name, last_online, first_seen)
 		VALUES (?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
-		ON CONFLICT(devid) DO UPDATE SET
+		ON CONFLICT(group_name, devid) DO UPDATE SET
 			description = excluded.description,
 			group_name = excluded.group_name,
 			last_online = CURRENT_TIMESTAMP`,
@@ -485,10 +490,10 @@ func (d *Database) RecordDeviceOnline(devid, description, group string) {
 }
 
 // RecordDeviceOffline updates the last_online time when a device disconnects.
-func (d *Database) RecordDeviceOffline(devid string) {
+func (d *Database) RecordDeviceOffline(group, devid string) {
 	_, err := d.db.Exec(
-		"UPDATE device_history SET last_online = ? WHERE devid = ?",
-		time.Now().UTC().Format("2006-01-02 15:04:05"), devid,
+		"UPDATE device_history SET last_online = ? WHERE group_name = ? AND devid = ?",
+		time.Now().UTC().Format("2006-01-02 15:04:05"), group, devid,
 	)
 	if err != nil {
 		log.Error().Err(err).Msgf("record device offline: %s", devid)
@@ -504,14 +509,14 @@ func (d *Database) GetDeviceHistory(group string) ([]DeviceHistory, error) {
 		rows, err = d.db.Query(`
 			SELECT h.devid, h.description, h.group_name, COALESCE(n.note, ''), h.last_online, h.first_seen
 			FROM device_history h
-			LEFT JOIN device_notes n ON h.devid = n.devid
+			LEFT JOIN device_notes n ON h.devid = n.devid AND h.group_name = n.group_name
 			WHERE h.group_name = ?
 			ORDER BY h.last_online DESC`, group)
 	} else {
 		rows, err = d.db.Query(`
 			SELECT h.devid, h.description, h.group_name, COALESCE(n.note, ''), h.last_online, h.first_seen
 			FROM device_history h
-			LEFT JOIN device_notes n ON h.devid = n.devid
+			LEFT JOIN device_notes n ON h.devid = n.devid AND h.group_name = n.group_name
 			ORDER BY h.last_online DESC`)
 	}
 
@@ -532,8 +537,8 @@ func (d *Database) GetDeviceHistory(group string) ([]DeviceHistory, error) {
 }
 
 // DeleteDeviceHistory deletes a single device history record.
-func (d *Database) DeleteDeviceHistory(devid string) error {
-	_, err := d.db.Exec("DELETE FROM device_history WHERE devid = ?", devid)
+func (d *Database) DeleteDeviceHistory(group, devid string) error {
+	_, err := d.db.Exec("DELETE FROM device_history WHERE group_name = ? AND devid = ?", group, devid)
 	return err
 }
 
@@ -613,10 +618,19 @@ func (d *Database) RestoreBackup(data *BackupData) (err error) {
 	}
 
 	for _, note := range data.DeviceNotes {
+		if data.FormatVersion < 2 {
+			// Legacy notes had no group; infer it only from the backup's history.
+			for _, h := range data.DeviceHistory {
+				if h.DevID == note.DevID {
+					note.GroupName = h.GroupName
+					break
+				}
+			}
+		}
 		if _, err = tx.Exec(`
-			INSERT INTO device_notes (devid, note, updated_at) VALUES (?, ?, ?)
-			ON CONFLICT(devid) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at`,
-			note.DevID, note.Note, note.UpdatedAt,
+			INSERT INTO device_notes (group_name, devid, note, updated_at) VALUES (?, ?, ?, ?)
+			ON CONFLICT(group_name, devid) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at`,
+			note.GroupName, note.DevID, note.Note, note.UpdatedAt,
 		); err != nil {
 			return fmt.Errorf("restore backup: upsert device note %q: %w", note.DevID, err)
 		}
@@ -626,7 +640,7 @@ func (d *Database) RestoreBackup(data *BackupData) (err error) {
 		if _, err = tx.Exec(`
 			INSERT INTO device_history (devid, description, group_name, last_online, first_seen)
 			VALUES (?, ?, ?, ?, ?)
-			ON CONFLICT(devid) DO UPDATE SET
+			ON CONFLICT(group_name, devid) DO UPDATE SET
 				description = excluded.description,
 				group_name = excluded.group_name,
 				last_online = excluded.last_online,
@@ -707,6 +721,7 @@ type AuditLog struct {
 	Username  string `json:"username"`
 	Action    string `json:"action"`
 	DevID     string `json:"devid"`
+	GroupName string `json:"group"`
 	IP        string `json:"ip"`
 	Detail    string `json:"detail"`
 }
@@ -723,10 +738,14 @@ type AuditLogFilter struct {
 }
 
 // AddAuditLog inserts a new audit log entry.
-func (d *Database) AddAuditLog(username, action, devid, ip, detail string) {
+func (d *Database) AddAuditLog(username, action, devid, ip, detail string, groups ...string) {
+	group := ""
+	if len(groups) > 0 {
+		group = groups[0]
+	}
 	_, err := d.db.Exec(
-		"INSERT INTO audit_logs (username, action, devid, ip, detail) VALUES (?, ?, ?, ?, ?)",
-		username, action, devid, ip, detail,
+		"INSERT INTO audit_logs (username, action, devid, ip, detail, group_name) VALUES (?, ?, ?, ?, ?, ?)",
+		username, action, devid, ip, detail, group,
 	)
 	if err != nil {
 		log.Error().Err(err).Msg("add audit log failed")
@@ -778,7 +797,7 @@ func (d *Database) GetAuditLogs(f AuditLogFilter) ([]AuditLog, int, error) {
 	offset := (f.Page - 1) * f.PageSize
 	queryArgs := append(args, f.PageSize, offset)
 	rows, err := d.db.Query(
-		"SELECT id, timestamp, username, action, devid, ip, detail FROM audit_logs "+
+		"SELECT id, timestamp, username, action, devid, ip, detail, group_name FROM audit_logs "+
 			where+" ORDER BY timestamp DESC LIMIT ? OFFSET ?",
 		queryArgs...,
 	)
@@ -790,7 +809,7 @@ func (d *Database) GetAuditLogs(f AuditLogFilter) ([]AuditLog, int, error) {
 	var logs []AuditLog
 	for rows.Next() {
 		var l AuditLog
-		if err := rows.Scan(&l.ID, &l.Timestamp, &l.Username, &l.Action, &l.DevID, &l.IP, &l.Detail); err != nil {
+		if err := rows.Scan(&l.ID, &l.Timestamp, &l.Username, &l.Action, &l.DevID, &l.IP, &l.Detail, &l.GroupName); err != nil {
 			return nil, 0, err
 		}
 		logs = append(logs, l)

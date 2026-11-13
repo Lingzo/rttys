@@ -22,6 +22,7 @@ import (
 )
 
 type User struct {
+	mu      sync.Mutex
 	conn    *websocket.Conn
 	sid     string
 	dev     *Device
@@ -83,6 +84,8 @@ func handleUserConnection(srv *RttyServer, c *gin.Context) {
 	dev.pending.Store(sid, user)
 
 	defer user.Close()
+	stop := bindSession(getSessionInfo(c), user.Close)
+	defer stop()
 
 	if err := dev.WriteMsg(proto.MsgTypeLogin, sid); err != nil {
 		log.Error().Msgf("send login msg to device %s fail: %v", dev.id, err)
@@ -111,17 +114,18 @@ func (user *User) SendCloseMsg(code int, text string) {
 
 func (user *User) Close() {
 	user.close.Do(func() {
+		user.closed.Store(true)
+		user.conn.Close()
+		user.mu.Lock()
+		defer user.mu.Unlock()
 		dev := user.dev
 		sid := user.sid
-
-		user.closed.Store(true)
 
 		if _, loaded := dev.users.LoadAndDelete(sid); loaded {
 			dev.WriteMsg(proto.MsgTypeLogout, sid)
 		}
 
 		dev.pending.Delete(sid)
-		user.conn.Close()
 
 		log.Debug().Msgf("user with session '%s' closed", sid)
 	})

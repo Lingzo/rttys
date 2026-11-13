@@ -348,9 +348,11 @@ func httpProxyRedirect(a *APIServer, c *gin.Context, group string) {
 	}
 	ses.Expire()
 	httpProxySessions.Store(sid, ses)
+	stop := bindSession(getSessionInfo(c), cancel)
 
 	go func() {
 		<-ctx.Done()
+		stop()
 		httpProxySessions.Delete(sid)
 	}()
 

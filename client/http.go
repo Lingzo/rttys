@@ -20,6 +20,7 @@ import (
 )
 
 type RttyHttpConn struct {
+	mu     sync.Mutex // Serializes queue producers and cleanup.
 	active atomic.Int64
 	conn   net.Conn
 	data   chan *bytebufferpool.ByteBuffer
@@ -56,38 +57,47 @@ func handleHttpMsg(cli *RttyClient, data []byte) error {
 	dport := binary.BigEndian.Uint16(data[4:])
 	data = data[6:]
 
+	if len(data) == 0 {
+		if v, ok := cli.httpCons.Load(saddr); ok {
+			v.(*RttyHttpConn).cancel()
+		}
+		return nil
+	}
+
 	conn := &RttyHttpConn{
 		data: make(chan *bytebufferpool.ByteBuffer, 100),
 	}
 
 	conn.ctx, conn.cancel = context.WithCancel(context.Background())
 
-	var bb *bytebufferpool.ByteBuffer
+	bb := bytebufferpool.Get()
+	bb.Write(data)
 
-	if len(data) > 0 {
-		bb = bytebufferpool.Get()
-		bb.Write(data)
+	cli.mu.Lock()
+	if cli.closed {
+		cli.mu.Unlock()
+		conn.cancel()
+		bytebufferpool.Put(bb)
+		return net.ErrClosed
 	}
-
-	if v, loaded := cli.httpCons.LoadOrStore(saddr, conn); loaded {
-		conn := v.(*RttyHttpConn)
-		if bb == nil {
-			conn.cancel()
-			return nil
-		}
-		conn.data <- bb
+	v, loaded := cli.httpCons.LoadOrStore(saddr, conn)
+	cli.mu.Unlock()
+	if loaded {
+		conn.cancel()
+		v.(*RttyHttpConn).enqueue(bb)
 		return nil
 	}
-
-	if bb != nil {
-		conn.data <- bb
-		go conn.run(cli, isHttps, saddr, daddr, dport)
-	}
+	conn.enqueue(bb)
+	go conn.run(cli, isHttps, saddr, daddr, dport)
 
 	return nil
 }
 
 func (c *RttyHttpConn) run(cli *RttyClient, isHttps bool, saddr [18]byte, daddr string, dport uint16) {
+	defer func() {
+		cli.httpCons.CompareAndDelete(saddr, c)
+		c.drain()
+	}()
 	var conn net.Conn
 	var err error
 
@@ -115,11 +125,9 @@ func (c *RttyHttpConn) run(cli *RttyClient, isHttps bool, saddr [18]byte, daddr 
 
 	c.conn = conn
 
-	defer func() {
-		cli.httpCons.Delete(saddr)
-		c.cancel()
-	}()
-
+	stop := context.AfterFunc(c.ctx, func() { conn.Close() })
+	defer stop()
+	defer conn.Close()
 	go c.loop()
 
 	hb := httpBufPool.Get().(*HttpBuf)
@@ -139,6 +147,34 @@ func (c *RttyHttpConn) run(cli *RttyClient, isHttps bool, saddr [18]byte, daddr 
 	}
 }
 
+func (c *RttyHttpConn) enqueue(bb *bytebufferpool.ByteBuffer) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.ctx.Err() != nil {
+		bytebufferpool.Put(bb)
+		return
+	}
+	select {
+	case c.data <- bb:
+	case <-c.ctx.Done():
+		bytebufferpool.Put(bb)
+	}
+}
+
+func (c *RttyHttpConn) drain() {
+	c.cancel() // Unblock any producer before taking the queue lock.
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for {
+		select {
+		case bb := <-c.data:
+			bytebufferpool.Put(bb)
+		default:
+			return
+		}
+	}
+}
+
 func (c *RttyHttpConn) Write(data []byte) (int, error) {
 	c.active.Store(time.Now().Add(httpTimeOut).Unix())
 	return c.conn.Write(data)
@@ -150,9 +186,7 @@ func (c *RttyHttpConn) loop() {
 		tick.Stop()
 		c.conn.Close()
 
-		for bb := range c.data {
-			bytebufferpool.Put(bb)
-		}
+		c.drain()
 	}()
 
 	for {

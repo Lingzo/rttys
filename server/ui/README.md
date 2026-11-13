@@ -1,5 +1,26 @@
-# Vue 3 + Vite
+# rttys web UI
 
-This template should help get you started developing with Vue 3 in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+Vue 3 + Vite frontend for the server in `../`. Components use `<script setup>`,
+Element Plus and xterm.js; translations are in `src/i18n/`.
 
-Learn more about IDE Support for Vue in the [Vue Docs Scaling up Guide](https://vuejs.org/guide/scaling-up/tooling.html#ide-support).
+From the repository root:
+
+```sh
+npm --prefix server/ui install
+npm --prefix server/ui run dev    # Backend API proxied to localhost:5913
+npm --prefix server/ui test       # Node test runner
+make ui                          # Build and install into server/assets/dist/
+```
+
+`npm --prefix server/ui run build` builds into `server/ui/dist/` only. The Go
+server embeds `server/assets/`, so use `make ui` / `make server` to install the
+output for a server build. Large JS/CSS assets are gzip-compressed and their
+uncompressed originals are removed.
+
+Device selections, notes and history operations use `(group, device ID)`.
+Encode IDs in URL paths and pass the group explicitly for device operations.
+For history GET, no group parameter means all authorized groups; `group=` means
+ungrouped devices only.
+
+See the root [`README.md`](../../README.md) for workspace commands and
+[`server/MIGRATIONS.md`](../MIGRATIONS.md) for upgrade/API compatibility notes.

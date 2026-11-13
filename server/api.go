@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/zhaojh329/rttys/v5/utils"
@@ -39,6 +41,13 @@ type SessionInfo struct {
 	UserID   int64
 	Username string
 	Role     string
+	ctx      context.Context
+	cancel   context.CancelFunc
+}
+
+type userAccess struct {
+	ctx    context.Context
+	cancel context.CancelFunc
 }
 
 func (srv *RttyServer) ListenAPI() error {
@@ -56,7 +65,12 @@ func (srv *RttyServer) ListenAPI() error {
 	root := http.FS(fs)
 
 	a := &APIServer{
-		sessions:      cache.NewMemCache(cache.WithClearInterval(time.Minute)),
+		sessions: cache.NewMemCache(cache.WithClearInterval(time.Minute), cache.WithExpiredCallback(func(_ string, val any) error {
+			if info, ok := val.(*SessionInfo); ok && info.cancel != nil {
+				info.cancel()
+			}
+			return nil
+		})),
 		loginAttempts: cache.NewMemCache(cache.WithClearInterval(time.Minute)),
 		fh:            http.FileServer(root),
 		srv:           srv,
@@ -142,6 +156,8 @@ func isLocalRequest(c *gin.Context) bool {
 }
 
 type APIServer struct {
+	accessMu      sync.RWMutex // Serializes login and permission mutations.
+	access        map[int64]userAccess
 	srv           *RttyServer
 	sessions      cache.ICache
 	loginAttempts cache.ICache
@@ -151,6 +167,8 @@ type APIServer struct {
 }
 
 func (a *APIServer) auth(c *gin.Context) bool {
+	a.accessMu.RLock()
+	defer a.accessMu.RUnlock()
 	cfg := &a.srv.cfg
 
 	if !cfg.LocalAuth && isLocalRequest(c) {
@@ -158,19 +176,22 @@ func (a *APIServer) auth(c *gin.Context) bool {
 	}
 
 	sid, err := c.Cookie("sid")
-	if err != nil || !a.sessions.Exists(sid) {
+	if err != nil {
 		return false
 	}
-
-	// Get session info and store in context for downstream handlers
-	if val, ok := a.sessions.Get(sid); ok {
-		if info, ok := val.(*SessionInfo); ok {
-			c.Set("session", info)
-			c.Set("username", info.Username)
-			c.Set("role", info.Role)
-			c.Set("user_id", info.UserID)
-		}
+	val, ok := a.sessions.Get(sid)
+	if !ok {
+		return false
 	}
+	info, ok := val.(*SessionInfo)
+	if !ok || info.ctx == nil || info.ctx.Err() != nil {
+		a.sessions.Del(sid)
+		return false
+	}
+	c.Set("session", info)
+	c.Set("username", info.Username)
+	c.Set("role", info.Role)
+	c.Set("user_id", info.UserID)
 
 	a.sessions.Expire(sid, httpSessionExpire)
 
@@ -203,6 +224,10 @@ func (a *APIServer) requireGroup(c *gin.Context, group string) bool {
 		return true
 	}
 	session := getSessionInfo(c)
+	if session != nil && session.ctx != nil && session.ctx.Err() != nil {
+		c.AbortWithStatus(http.StatusUnauthorized)
+		return false
+	}
 	if session != nil && (session.Role == "admin" || (a.srv.db != nil && a.srv.db.IsUserAllowedGroup(session.UserID, session.Role, group))) {
 		return true
 	}
@@ -316,20 +341,22 @@ func (a *APIServer) handleGroups(c *gin.Context) {
 	session := getSessionInfo(c)
 	if session != nil && session.Role != "admin" && a.srv.db != nil {
 		allowedGroups, err := a.srv.db.GetAllowedGroups(session.UserID, session.Role)
-		if err == nil && allowedGroups != nil {
-			allowed := make(map[string]bool)
-			for _, g := range allowedGroups {
-				allowed[g] = true
-			}
-			filtered := make([]string, 0)
-			for _, g := range allGroups {
-				if allowed[g] {
-					filtered = append(filtered, g)
-				}
-			}
-			c.JSON(http.StatusOK, filtered)
+		if err != nil {
+			c.AbortWithStatus(http.StatusInternalServerError)
 			return
 		}
+		allowed := make(map[string]bool)
+		for _, g := range allowedGroups {
+			allowed[g] = true
+		}
+		filtered := make([]string, 0)
+		for _, g := range allGroups {
+			if allowed[g] {
+				filtered = append(filtered, g)
+			}
+		}
+		c.JSON(http.StatusOK, filtered)
+		return
 	}
 
 	c.JSON(http.StatusOK, allGroups)
@@ -365,7 +392,7 @@ func (a *APIServer) handleDevs(c *gin.Context) {
 	// Get notes from database
 	var notes map[string]string
 	if a.srv.db != nil {
-		notes = a.srv.db.GetDeviceNotes(devids)
+		notes = a.srv.db.GetDeviceNotes(group, devids)
 	}
 
 	g.devices.Range(func(key, value any) bool {
@@ -399,6 +426,7 @@ func (a *APIServer) handleDev(c *gin.Context) {
 	}
 	if dev := a.srv.GetDevice(c.Query("group"), c.Param("devid")); dev != nil {
 		info := &DeviceInfo{
+			Group:     dev.group,
 			ID:        dev.id,
 			Desc:      dev.desc,
 			Connected: uint32(time.Now().Unix() - dev.timestamp),
@@ -407,7 +435,7 @@ func (a *APIServer) handleDev(c *gin.Context) {
 			IPaddr:    dev.conn.RemoteAddr().(*net.TCPAddr).IP.String(),
 		}
 		if a.srv.db != nil {
-			info.Note = a.srv.db.GetDeviceNote(dev.id)
+			info.Note = a.srv.db.GetDeviceNote(dev.group, dev.id)
 		}
 		c.JSON(http.StatusOK, info)
 	} else {
@@ -481,7 +509,7 @@ func (a *APIServer) handleCmd(c *gin.Context) {
 		}
 
 		detailJSON, _ := jsoniter.MarshalToString(d)
-		a.srv.db.AddAuditLog(username, "cmd", devid, c.ClientIP(), detailJSON)
+		a.srv.db.AddAuditLog(username, "cmd", devid, c.ClientIP(), detailJSON, dev.group)
 	}
 }
 
@@ -502,6 +530,9 @@ func (a *APIServer) handleSignout(c *gin.Context) {
 
 	if val, ok := a.sessions.Get(sid); ok {
 		if info, ok := val.(*SessionInfo); ok {
+			if info.cancel != nil {
+				info.cancel()
+			}
 			if a.srv.db != nil {
 				a.srv.db.AddAuditLog(info.Username, "logout", "", c.ClientIP(), "")
 			}
@@ -514,6 +545,8 @@ func (a *APIServer) handleSignout(c *gin.Context) {
 }
 
 func (a *APIServer) handleSignin(c *gin.Context) {
+	a.accessMu.Lock()
+	defer a.accessMu.Unlock()
 	type credentials struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -551,7 +584,18 @@ func (a *APIServer) handleSignin(c *gin.Context) {
 		a.loginAttempts.Del(ip)
 
 		sid := utils.GenUniqueID()
+		if a.access == nil {
+			a.access = make(map[int64]userAccess)
+		}
+		access, ok := a.access[user.ID]
+		if !ok {
+			access.ctx, access.cancel = context.WithCancel(context.Background())
+			a.access[user.ID] = access
+		}
+		ctx, cancel := context.WithCancel(access.ctx)
 		info := &SessionInfo{
+			ctx:      ctx,
+			cancel:   cancel,
 			UserID:   user.ID,
 			Username: user.Username,
 			Role:     user.Role,
@@ -610,6 +654,9 @@ func (a *APIServer) handleAlive(c *gin.Context) {
 // --- Device note handlers ---
 
 func (a *APIServer) handleSetDeviceNote(c *gin.Context) {
+	if !a.requireGroup(c, c.Query("group")) {
+		return
+	}
 	if a.srv.db == nil {
 		c.Status(http.StatusServiceUnavailable)
 		return
@@ -626,7 +673,7 @@ func (a *APIServer) handleSetDeviceNote(c *gin.Context) {
 		return
 	}
 
-	if err := a.srv.db.SetDeviceNote(devid, body.Note); err != nil {
+	if err := a.srv.db.SetDeviceNote(c.Query("group"), devid, body.Note); err != nil {
 		log.Error().Err(err).Msg("set device note failed")
 		c.Status(http.StatusInternalServerError)
 		return
@@ -636,13 +683,16 @@ func (a *APIServer) handleSetDeviceNote(c *gin.Context) {
 }
 
 func (a *APIServer) handleGetDeviceNote(c *gin.Context) {
+	if !a.requireGroup(c, c.Query("group")) {
+		return
+	}
 	if a.srv.db == nil {
 		c.JSON(http.StatusOK, gin.H{"note": ""})
 		return
 	}
 
 	devid := c.Param("devid")
-	note := a.srv.db.GetDeviceNote(devid)
+	note := a.srv.db.GetDeviceNote(c.Query("group"), devid)
 	c.JSON(http.StatusOK, gin.H{"note": note})
 }
 
@@ -655,11 +705,12 @@ func (a *APIServer) handleDeviceHistory(c *gin.Context) {
 	}
 
 	group := c.Query("group")
+	specificGroup := c.Request.URL.Query().Has("group")
 
 	// Filter by user permission
 	session := getSessionInfo(c)
 	if session != nil && session.Role != "admin" {
-		if group != "" && !a.srv.db.IsUserAllowedGroup(session.UserID, session.Role, group) {
+		if specificGroup && !a.srv.db.IsUserAllowedGroup(session.UserID, session.Role, group) {
 			c.JSON(http.StatusOK, []DeviceHistory{})
 			return
 		}
@@ -676,22 +727,33 @@ func (a *APIServer) handleDeviceHistory(c *gin.Context) {
 		history = []DeviceHistory{}
 	}
 
-	// Filter history for non-admin users when no specific group is requested
-	if session != nil && session.Role != "admin" && group == "" {
-		allowedGroups, err := a.srv.db.GetAllowedGroups(session.UserID, session.Role)
-		if err == nil && allowedGroups != nil {
-			allowed := make(map[string]bool)
-			for _, g := range allowedGroups {
-				allowed[g] = true
+	if specificGroup && group == "" {
+		ungrouped := make([]DeviceHistory, 0)
+		for _, h := range history {
+			if h.GroupName == "" {
+				ungrouped = append(ungrouped, h)
 			}
-			filtered := make([]DeviceHistory, 0)
-			for _, h := range history {
-				if allowed[h.GroupName] {
-					filtered = append(filtered, h)
-				}
-			}
-			history = filtered
 		}
+		history = ungrouped
+	}
+	// Filter history for non-admin users when no specific group is requested
+	if session != nil && session.Role != "admin" && !specificGroup {
+		allowedGroups, err := a.srv.db.GetAllowedGroups(session.UserID, session.Role)
+		if err != nil {
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
+		allowed := make(map[string]bool)
+		for _, g := range allowedGroups {
+			allowed[g] = true
+		}
+		filtered := make([]DeviceHistory, 0)
+		for _, h := range history {
+			if allowed[h.GroupName] {
+				filtered = append(filtered, h)
+			}
+		}
+		history = filtered
 	}
 
 	c.JSON(http.StatusOK, history)
@@ -711,7 +773,7 @@ func (a *APIServer) handleDeleteDeviceHistory(c *gin.Context) {
 	}
 
 	devid := c.Param("devid")
-	if err := a.srv.db.DeleteDeviceHistory(devid); err != nil {
+	if err := a.srv.db.DeleteDeviceHistory(c.Query("group"), devid); err != nil {
 		log.Error().Err(err).Msg("delete device history failed")
 		c.Status(http.StatusInternalServerError)
 		return
@@ -794,6 +856,11 @@ func (a *APIServer) handleCreateUser(c *gin.Context) {
 }
 
 func (a *APIServer) handleUpdateUser(c *gin.Context) {
+	a.accessMu.Lock()
+	defer a.accessMu.Unlock()
+	if sessionRevoked(c) {
+		return
+	}
 	if a.srv.db == nil {
 		c.Status(http.StatusServiceUnavailable)
 		return
@@ -849,6 +916,11 @@ func (a *APIServer) handleUpdateUser(c *gin.Context) {
 		enabled = *body.Enabled
 	}
 
+	if body.Groups == nil {
+		body.Groups = user.Groups
+	}
+	// Revoke even if a multi-step database update subsequently fails.
+	a.revokeUser(id)
 	if err := a.srv.db.UpdateUser(id, body.Password, role, enabled, body.Groups); err != nil {
 		log.Error().Err(err).Msg("update user failed")
 		c.Status(http.StatusInternalServerError)
@@ -860,6 +932,11 @@ func (a *APIServer) handleUpdateUser(c *gin.Context) {
 }
 
 func (a *APIServer) handleDeleteUser(c *gin.Context) {
+	a.accessMu.Lock()
+	defer a.accessMu.Unlock()
+	if sessionRevoked(c) {
+		return
+	}
 	if a.srv.db == nil {
 		c.Status(http.StatusServiceUnavailable)
 		return
@@ -889,6 +966,7 @@ func (a *APIServer) handleDeleteUser(c *gin.Context) {
 		return
 	}
 
+	a.revokeUser(id)
 	if err := a.srv.db.DeleteUser(id); err != nil {
 		log.Error().Err(err).Msg("delete user failed")
 		c.Status(http.StatusInternalServerError)
@@ -1007,6 +1085,7 @@ func (a *APIServer) handleBackup(c *gin.Context) {
 	}
 
 	backup := BackupData{
+		FormatVersion: 2,
 		Version:       RttysVersion,
 		Timestamp:     time.Now().UTC().Format(time.RFC3339),
 		Users:         users,
@@ -1028,6 +1107,11 @@ func (a *APIServer) handleBackup(c *gin.Context) {
 }
 
 func (a *APIServer) handleRestore(c *gin.Context) {
+	a.accessMu.Lock()
+	defer a.accessMu.Unlock()
+	if sessionRevoked(c) {
+		return
+	}
 	if a.srv.db == nil {
 		c.Status(http.StatusServiceUnavailable)
 		return
@@ -1085,6 +1169,9 @@ func (a *APIServer) handleRestore(c *gin.Context) {
 		return
 	}
 
+	for id := range a.access {
+		a.revokeUser(id)
+	}
 	restoredUsers := 0
 	for _, user := range data.Users {
 		if user.Username != "admin" {

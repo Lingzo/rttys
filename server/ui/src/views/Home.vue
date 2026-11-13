@@ -102,7 +102,7 @@
               </el-table-column>
               <el-table-column v-if="currentRole === 'admin'" width="80">
                 <template #default="{ row }">
-                  <el-popconfirm :title="$t('Confirm delete?')" @confirm="deleteHistory(row.devid)">
+                  <el-popconfirm :title="$t('Confirm delete?')" @confirm="deleteHistory(row)">
                     <template #reference>
                       <el-button type="danger" size="small" icon="Delete" circle />
                     </template>
@@ -173,6 +173,7 @@ const currentRole = ref(sessionStorage.getItem('role') || 'admin')
 const noteDialog = reactive({
   visible: false,
   devid: '',
+  group: '',
   note: ''
 })
 
@@ -328,14 +329,15 @@ const goAdmin = () => router.push('/admin')
 // Note management
 const editNote = (row) => {
   noteDialog.devid = row.id
+  noteDialog.group = row.group || ''
   noteDialog.note = row.note || ''
   noteDialog.visible = true
 }
 
 const saveNote = () => {
-  axios.put(`/dev/${noteDialog.devid}/note`, { note: noteDialog.note }).then(() => {
+  axios.put(`/dev/${encodeURIComponent(noteDialog.devid)}/note`, { note: noteDialog.note }, { params: { group: noteDialog.group } }).then(() => {
     // Update local data
-    const dev = devlists.value.find(d => d.id === noteDialog.devid)
+    const dev = devlists.value.find(d => d.id === noteDialog.devid && (d.group || '') === noteDialog.group)
     if (dev) dev.note = noteDialog.note
     handleSearch()
     noteDialog.visible = false
@@ -349,8 +351,8 @@ const saveNote = () => {
 let historyRequest = 0
 const getHistory = () => {
   const request = ++historyRequest
-  const params = group.value && group.value !== ALL_GROUPS ? `?group=${encodeURIComponent(group.value)}` : ''
-  axios.get(`/device-history${params}`, { timeout: 15000 }).then(res => {
+  const params = group.value !== ALL_GROUPS ? { group: group.value } : {}
+  axios.get('/device-history', { params, timeout: 15000 }).then(res => {
     if (request !== historyRequest) return
     historyList.value = res.data || []
     filterHistory()
@@ -376,8 +378,8 @@ const filterHistory = () => {
   )
 }
 
-const deleteHistory = (devid) => {
-  axios.delete(`/device-history/${devid}`).then(() => {
+const deleteHistory = (device) => {
+  axios.delete(`/device-history/${encodeURIComponent(device.devid)}`, { params: { group: device.group || '' } }).then(() => {
     getHistory()
     ElMessage.success(t('Deleted'))
   }).catch(() => {

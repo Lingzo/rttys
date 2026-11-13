@@ -47,6 +47,7 @@
             </template>
           </el-table-column>
           <el-table-column prop="username" :label="$t('Username')" width="160" />
+          <el-table-column prop="group" :label="$t('Group')" width="120" />
           <el-table-column prop="devid" :label="$t('Device ID')" width="200">
             <template #default="{ row }">
               <span>{{ row.devid || '-' }}</span>

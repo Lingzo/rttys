@@ -1,133 +1,115 @@
-# Agent Guidance for rttys
+# Agent Guidance
 
-## Project Overview
+## Repository layout
 
-rttys is the server component of [rtty](https://github.com/zhaojh329/rtty). It provides a web UI and API for remote terminal access to devices running the rtty client.
+This is a Go workspace containing the device client and the rttys server:
 
-- **Backend**: Go (module `github.com/zhaojh329/rttys/v5`), Gin framework, single `main` package
-- **Frontend**: Vue 3 + Vite in `ui/` subdirectory
-- **Database**: SQLite via `modernc.org/sqlite` (pure Go, no CGO required)
-- **Build artifact**: UI built into `assets/dist/`, then the entire `assets/` directory is embedded into the Go binary via `//go:embed assets` in `embed.go`
+- `client/`: module `github.com/zhaojh329/rtty-go`; device connections, terminals,
+  remote commands and HTTP/file tunnelling. Platform-specific implementations
+  use `_unix.go` / `_windows.go` files and build tags.
+- `server/`: module `github.com/zhaojh329/rttys/v5`; Gin API, device management,
+  browser WebSockets, HTTP proxy, SQLite storage and embedded UI.
+- `server/ui/`: Vue 3 Composition API (`<script setup>`), Vite, Element Plus,
+  xterm.js and vue-i18n. Translations live in `src/i18n/`.
+- `go.work`: joins both modules; run workspace commands from the repository root.
+- `dist/`: ignored build output. Never commit binaries or generated UI assets.
 
-## Build Order (Critical)
+See `README.md` for build/development commands and `server/MIGRATIONS.md` for
+upgrade and API compatibility details.
 
-The UI **must** be built before the Go binary. The `assets/dist/` directory is gitignored.
+## Build order
 
-```bash
-# Step 1: Build UI
-cd ui && npm install && npm run build && mv dist ../assets
+The server embeds all of `server/assets/` using `//go:embed assets` in
+`server/embed.go`. Build the UI before the server; `server/assets/dist/` is
+ignored by Git.
 
-# Step 2: Build Go binary (fails if assets/dist is missing)
-./build.sh <os> <arch>   # e.g., ./build.sh linux amd64
-```
+From the repository root:
 
-Both `build.sh` and `build-deb.sh` check for `assets/dist` and exit with error if missing.
-
-## Key Commands
-
-```bash
-# UI development (proxies API routes to :5913)
-cd ui && npm run dev
-
-# UI production build
-cd ui && npm run build
-
-# Go build (requires assets/dist)
-./build.sh linux amd64
-./build.sh linux arm64
-./build.sh windows amd64
-
-# Ubuntu .deb package (requires fpm: gem install fpm)
-./build-deb.sh amd64
-./build-deb.sh arm64
-
-# Docker build (handles UI + Go in multi-stage)
-docker build -t rttys .
-
-# Run stress test (requires rtty clients connected externally with "-f username")
-go test -run TestRttysStress -timeout 10m
-```
-
-## Version
-
-Version is `const RttysVersion` in `main.go`. Build scripts extract it with:
 ```sh
-VERSION=$(grep 'const RttysVersion' main.go | cut -d'"' -f2 | sed 's/^v//')
+make ui                       # npm install, build, move output to server/assets/dist/
+make server                   # Rebuild UI, then server into dist/rttys
+make client                   # Build device client into dist/rtty
+make GOOS=linux GOARCH=arm64   # Build both
 ```
-Update this single constant when bumping version.
+
+Module-local build scripts must be run from `client/` or `server/` respectively.
+Both server build/packaging scripts require built UI assets. Debian packaging
+requires `fpm`. Do not assume a Dockerfile exists in this checkout.
 
 ## Architecture
 
-### Go Backend (flat structure — all in package `main`)
+Server sources are mostly in one `main` package:
 
 | File | Responsibility |
-|---|---|
-| `main.go` | CLI flags (urfave/cli/v3), entry point, config parsing |
-| `server.go` | `RttyServer` — device group management, listener orchestration |
-| `device.go` | Device TCP connections, registration, binary protocol handling |
-| `user.go` | WebSocket connections from browser users to devices |
-| `api.go` | Gin HTTP routes, auth (cookie sessions), user/device/audit APIs |
-| `http.go` | HTTP proxy — tunnels HTTP through devices to remote web servers |
-| `command.go` | Remote command execution on devices via REST API |
-| `config.go` | YAML config file + CLI flag merging (CLI flags override YAML) |
-| `database.go` | SQLite schema, migrations, user/device/audit CRUD |
-| `embed.go` | `//go:embed assets` — embeds the entire `assets/` dir |
+| --- | --- |
+| `main.go`, `config.go` | CLI, YAML configuration; CLI overrides YAML |
+| `server.go`, `device.go` | Groups, device listeners, registration and protocol |
+| `api.go`, `access.go` | HTTP routes, authentication, permissions and session revocation |
+| `user.go` | Browser terminal WebSocket connections |
+| `http.go` | Device HTTP proxy sessions |
+| `command.go` | Remote command request/response handling |
+| `database.go`, `migration_identity.go` | SQLite CRUD, backups and schema migration |
+| `embed.go` | Static asset embedding |
 
-Sub-packages: `utils/` (TLV parsing, ID generation), `log/` (verbose logging helper).
+Both modules have `proto/`, `utils/` and `log/` packages. Protocol changes must
+consider both modules and existing devices. Default listeners: devices `:5912`,
+web/API `:5913`; the HTTP proxy port is auto-assigned.
 
-### Listeners
+## Security and persistence invariants
 
-- `:5912` — Device TCP listener (raw binary protocol, optional TLS/mTLS)
-- `:5913` — User/web HTTP listener (Gin, serves SPA + REST API + WebSocket)
-- Auto-assigned — HTTP proxy listener (for tunneling HTTP through devices)
+- Device identity is `(group, device ID)`, not just ID. Keep notes, history,
+  audit records, backup data and frontend selections group-qualified.
+- Permission checks belong on operation endpoints, not only discovery APIs.
+  An empty allowed-group list means no access; database errors must fail closed.
+- User edits/deletion and backup restoration revoke affected login sessions and
+  cancel existing terminal/proxy resources. Login and permission mutations are
+  serialized by `APIServer.accessMu`; call `revokeUser` under that lock.
+- Session cookie `sid` is HttpOnly and SameSite=Lax. HTTP authentication renews
+  the 30-minute idle expiry. Logout/expiry cancels session resources.
+- `local-auth: false` bypasses authentication for loopback requests. Preserve
+  that explicit deployment behavior; watch out for local reverse proxies.
+- The configured administrator username is `admin`; its password is synced at
+  startup. The UI cannot edit/delete this built-in account.
+- SQLite schema migration is transactional and tracked by `PRAGMA user_version`.
+  Preserve old data and document irreversible changes and backup compatibility.
+- Each client reconnect attempt owns a separate transport/session lifecycle.
+  Late goroutines must never write to the next connection. Cleanup is idempotent;
+  network I/O must not hold shared lifecycle locks.
 
-### Frontend (Vue 3 SPA)
+## Conventions
 
-Routes: `/login`, `/` (home/device list), `/rtty/:devid` (terminal), `/admin` (user management), `/audit-log`, `/error/:err`
+- Go 1.25 or later; normal builds use `CGO_ENABLED=0` and pure-Go SQLite.
+- Use `gofmt`, zerolog, and json-iterator (`jsoniter`) on the server, following
+  nearby code. `command.go` and some tests use `encoding/json`.
+- Build metadata names are `main.GitCommit` and `main.BuildTime`.
+- Server version: `const RttysVersion` in `server/main.go`; client version:
+  `const RttyVersion` in `client/main.go`. Do not bump versions without a release
+  requirement; scripts extract these constants.
+- Frontend ESLint conventions: 2 spaces, single quotes, no semicolons, no `var`,
+  strict equality, no trailing spaces, no space before function parentheses.
+- Vite compresses JS/CSS of at least 10 KB and deletes the uncompressed originals.
+  Keep the server's gzip-serving behavior in mind.
 
-The Vite dev server proxies these backend routes to `:5913`:
-`/groups`, `/devs`, `/signin`, `/signout`, `/alive`, `/users`, `/device-history`, `/counts`, `/dev/*`, `/cmd/*`, `/connect/*` (WebSocket), `/web/*`
+## Verification
 
-### Embedded Static Files
+Build UI assets first on a clean checkout, then run from the root:
 
-`assets/dist/` — Vite build output (SPA). Served with gzip support for `.js`/`.css` files.
-`assets/http-proxy-err.html` — Error page template for HTTP proxy errors. Uses `{{.}}` placeholder.
+```sh
+go test -race ./server/... -skip '^TestRttysStress$'
+go test -race ./client/...
+go vet ./server/... ./client/...
+npm --prefix server/ui test
+npm --prefix server/ui run build
+```
 
-## CI Workflow
+Tests cover permissions/session revocation, group-qualified device storage,
+legacy migration/backup round trips, commands, and client lifecycle/ACK cleanup.
+Frontend tests use Node's test runner in `server/ui/tests/`.
 
-- `build.yml`: Compilation check on push to any branch (linux amd64/arm64, windows amd64). No lint, typecheck, or tests.
-- `release.yml`: On `v*` tags — builds binaries + .deb packages + Docker images (DockerHub `zhaojh329/rttys` + GHCR). Release is created as **draft**.
+`server/rttys_stress_test.go` is an external-device integration/stress test. It
+starts a server and requires clients connected with `-f username`; do not run it
+as part of the self-contained suite. Explicitly report when it is not run.
 
-## Go Conventions
-
-- Go 1.25.0 (`go.mod`), `CGO_ENABLED=0` for all builds
-- No vendoring, no linter in CI, no golangci-lint config
-- Logging: `github.com/rs/zerolog` — use `log.Info()`, `log.Error()`, `log.Debug()` etc.
-- JSON: `github.com/json-iterator/go` (aliased as `jsoniter`), not `encoding/json` (except `command.go`)
-- Build with ldflags: `-X main.GitCommit=... -X main.BuildTime=...`
-
-## Frontend Conventions
-
-- Vue 3 Composition API with `<script setup>`
-- Element Plus for UI components, xterm.js for terminal
-- i18n via vue-i18n (translations in `ui/src/i18n/`)
-- ESLint flat config (`ui/eslint.config.js`):
-  - 2-space indent, single quotes, no semicolons, unix line endings
-  - `eqeqeq`, `no-var`, `no-trailing-spaces`
-  - `space-before-function-paren: never`
-- Vite gzip compression plugin: files ≥10KB are gzipped, originals deleted from build output
-
-## Testing
-
-- Only one test file: `rttys_stress_test.go` — a stress/integration test, not a unit test
-- Requires external rtty clients connected to `:5912` with `-f username` flag
-- No unit test suite; CI only verifies compilation
-- The stress test starts a full server internally and runs WebSocket + HTTP proxy tests against connected devices
-
-## Gotchas
-
-- **Dockerfile ldflags bug**: Uses lowercase `main.gitCommit`/`main.buildTime` instead of `main.GitCommit`/`main.BuildTime` — the values won't actually be set in Docker builds
-- **Config merging**: YAML config file values are loaded first, then CLI flags override. Both use the same kebab-case names (e.g., `addr-dev`, `db-path`)
-- **Auth bypass**: When `local-auth: false`, loopback requests skip authentication entirely
-- **Admin user**: Username `admin` is hardcoded and synced from config password on every startup. Cannot be modified or deleted via the web UI
-- **Session cookie**: Named `sid`, HttpOnly, SameSite=Lax. Session expires after 30 minutes of inactivity
+Existing CI workflows still refer to the old server-only root layout. They are
+not evidence that this workspace's tests/builds run successfully in CI; use the
+commands above and handle workflow migration as a separate task.
