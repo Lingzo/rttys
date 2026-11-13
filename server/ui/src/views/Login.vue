@@ -1,5 +1,6 @@
 <template>
   <div class="login-container">
+    <LanguageSelect class="language-select" />
     <el-card class="login">
       <template #header>
         <div class="login-header">
@@ -23,6 +24,7 @@
 </template>
 
 <script setup>
+import LanguageSelect from '../components/LanguageSelect.vue'
 import { ref, reactive } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -64,6 +66,12 @@ const handleSubmit = () => {
 </script>
 
 <style scoped>
+.language-select {
+  position: absolute;
+  top: 20px;
+  right: 20px;
+}
+
 .login-container {
   display: flex;
   justify-content: center;

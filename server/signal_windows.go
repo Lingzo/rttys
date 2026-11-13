@@ -10,7 +10,12 @@ package main
 
 import (
 	"github.com/rs/zerolog/log"
+	"os"
 )
+
+func shutdownSignals() []os.Signal {
+	return []os.Signal{os.Interrupt}
+}
 
 func signalHandle() {
 	log.Debug().Msg("Signal handling not supported on Windows")

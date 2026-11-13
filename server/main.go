@@ -9,6 +9,7 @@ import (
 	"context"
 	_ "net/http/pprof"
 	"os"
+	"os/signal"
 	"runtime"
 	"runtime/debug"
 
@@ -175,7 +176,12 @@ func cmdAction(c context.Context, cmd *cli.Command) error {
 
 	srv := &RttyServer{cfg: cfg}
 
-	return srv.Run()
+	ctx, stop := signal.NotifyContext(c, shutdownSignals()...)
+	defer stop()
+	// Restore default signal behavior after the first signal so a second
+	// Ctrl+C can force termination if cleanup is stuck.
+	go func() { <-ctx.Done(); stop() }()
+	return srv.RunContext(ctx)
 }
 
 func logPanic() {

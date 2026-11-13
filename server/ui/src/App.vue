@@ -7,11 +7,12 @@
 <script setup>
 import { locale } from './element-plus'
 import { useI18n } from 'vue-i18n'
-import { onMounted } from 'vue'
+import { watchEffect } from 'vue'
 
-onMounted(() => {
-  const i18n = useI18n()
-  document.title = i18n.t('app.title')
+const { t, locale: language } = useI18n({ useScope: 'global' })
+watchEffect(() => {
+  document.title = t('app.title')
+  document.documentElement.lang = language.value
 })
 </script>
 

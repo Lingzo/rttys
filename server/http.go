@@ -57,41 +57,48 @@ func (ses *HttpProxySession) String() string {
 func (srv *RttyServer) ListenHttpProxy() {
 	cfg := &srv.cfg
 
-	if cfg.AddrHttpProxy != "" {
-		addr, err := net.ResolveTCPAddr("tcp", cfg.AddrHttpProxy)
-		if err != nil {
-			log.Warn().Msg("invalid http proxy addr: " + err.Error())
-		} else {
-			srv.httpProxyPort = addr.Port
-		}
-	}
-
 	ln, err := net.Listen("tcp", cfg.AddrHttpProxy)
 	if err != nil {
-		log.Fatal().Msg(err.Error())
+		srv.reportServiceError(err)
+		return
 	}
 	defer ln.Close()
 
+	srv.mu.Lock()
 	srv.httpProxyPort = ln.Addr().(*net.TCPAddr).Port
+	srv.mu.Unlock()
 
 	log.Info().Msgf("Listen http proxy on: %s", ln.Addr().(*net.TCPAddr))
 
-	go httpProxySessionsClean()
-
+	srv.startService(func() { httpProxySessionsClean(srv.stopChannel()) })
+	ln, err = srv.trackListener(ln)
+	if err != nil {
+		return
+	}
+	defer ln.Close()
 	for {
 		c, err := ln.Accept()
 		if err != nil {
-			log.Error().Msg(err.Error())
-			continue
+			srv.reportServiceError(err)
+			return
 		}
-
-		go doHttpProxy(srv, c)
+		if !srv.beginWork() {
+			c.Close()
+			return
+		}
+		go func() { defer srv.work.Done(); doHttpProxy(srv, c) }()
 	}
 }
 
-func httpProxySessionsClean() {
+func httpProxySessionsClean(stopped <-chan struct{}) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
 	for {
-		time.Sleep(time.Second * 30)
+		select {
+		case <-stopped:
+			return
+		case <-ticker.C:
+		}
 
 		httpProxySessions.Range(func(key, value any) bool {
 			ses := value.(*HttpProxySession)
@@ -312,8 +319,11 @@ func httpProxyRedirect(a *APIServer, c *gin.Context, group string) {
 
 		location = "http://" + host
 
-		if srv.httpProxyPort != 80 {
-			location += fmt.Sprintf(":%d", srv.httpProxyPort)
+		srv.mu.RLock()
+		port := srv.httpProxyPort
+		srv.mu.RUnlock()
+		if port != 80 {
+			location += fmt.Sprintf(":%d", port)
 		}
 	}
 

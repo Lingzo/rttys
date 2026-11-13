@@ -98,14 +98,16 @@ func (srv *RttyServer) ListenDevices() {
 
 	ln, err := net.Listen("tcp", cfg.AddrDev)
 	if err != nil {
-		log.Fatal().Msg(err.Error())
+		srv.reportServiceError(err)
+		return
 	}
 	defer ln.Close()
 
 	if cfg.SslCert != "" && cfg.SslKey != "" {
 		cert, err := tls.LoadX509KeyPair(cfg.SslCert, cfg.SslKey)
 		if err != nil {
-			log.Fatal().Msg(err.Error())
+			srv.reportServiceError(err)
+			return
 		}
 
 		config := &tls.Config{
@@ -116,7 +118,8 @@ func (srv *RttyServer) ListenDevices() {
 		if cfg.CaCert != "" {
 			caCert, err := os.ReadFile(cfg.CaCert)
 			if err != nil {
-				log.Fatal().Msg(err.Error())
+				srv.reportServiceError(err)
+				return
 			}
 			caCertPool := x509.NewCertPool()
 			caCertPool.AppendCertsFromPEM(caCert)
@@ -131,14 +134,22 @@ func (srv *RttyServer) ListenDevices() {
 		log.Info().Msgf("Listen devices on: %s SSL off", ln.Addr().(*net.TCPAddr))
 	}
 
+	ln, err = srv.trackListener(ln)
+	if err != nil {
+		return
+	}
+	defer ln.Close()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
-			log.Error().Msg(err.Error())
-			continue
+			srv.reportServiceError(err)
+			return
 		}
-
-		go handleDeviceConnection(srv, conn)
+		if !srv.beginWork() {
+			conn.Close()
+			return
+		}
+		go func() { defer srv.work.Done(); handleDeviceConnection(srv, conn) }()
 	}
 }
 
@@ -162,7 +173,9 @@ func handleDeviceConnection(srv *RttyServer, conn net.Conn) {
 
 	typ, data, err := dev.ReadMsg()
 	if err != nil {
-		log.Error().Msgf("read register msg fail: %v", err)
+		if !srv.isStopping() {
+			log.Error().Msgf("read register msg fail: %v", err)
+		}
 		return
 	}
 
@@ -197,7 +210,7 @@ func handleDeviceConnection(srv *RttyServer, conn net.Conn) {
 
 		typ, data, err = dev.ReadMsg()
 		if err != nil {
-			if err != io.EOF {
+			if err != io.EOF && !srv.isStopping() {
 				log.Error().Msgf("read msg from device '%s' fail: %v", dev.id, err)
 			}
 			return
@@ -229,7 +242,7 @@ func (dev *Device) WriteMsg(typ byte, data ...any) error {
 
 func (dev *Device) Close(srv *RttyServer) {
 	dev.close.Do(func() {
-		log.Error().Msgf("device '%s' disconnected", dev.id)
+		log.Info().Msgf("device '%s' disconnected", dev.id)
 
 		// Record device offline time in history
 		if srv.db != nil {

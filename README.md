@@ -61,6 +61,24 @@ Configure a non-default administrator password before exposing the web listener.
 Review `local-auth`: when disabled, loopback requests bypass authentication,
 including requests arriving through a local reverse proxy.
 
+## Shutdown and web language
+
+Ctrl+C (SIGINT) and SIGTERM stop the server through its cleanup path: stop
+accepting connections, close device/proxy/WebSocket sockets, wait for admitted
+handlers to finish cleanup, then close SQLite. Wait for the log message
+"Database closed; shutdown complete" before replacing files or copying the
+database. If cleanup exceeds 10 seconds the server warns and continues waiting;
+a second termination signal can force exit, bypassing that cleanup.
+
+The login page and device list have a language selector in the upper-right
+corner: **简体中文 / English**. Changes take effect immediately and are saved in
+this browser's localStorage. Without a saved selection, Chinese browser language
+variants default to simplified Chinese; other languages default to English.
+Storage restrictions do not prevent switching in the current page.
+
+After replacing a running binary, restart the server to load the new behavior
+and embedded UI. Replacing dist/rttys alone does not update an existing process.
+
 ## Verify
 
 Run from the repository root after building the UI:

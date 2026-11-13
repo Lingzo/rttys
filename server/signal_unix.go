@@ -19,6 +19,10 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+func shutdownSignals() []os.Signal {
+	return []os.Signal{os.Interrupt, syscall.SIGTERM}
+}
+
 func signalHandle() {
 	c := make(chan os.Signal, 1)
 

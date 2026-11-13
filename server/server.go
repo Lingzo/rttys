@@ -6,15 +6,18 @@
 package main
 
 import (
+	"context"
 	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/rs/zerolog/log"
 )
 
 type RttyServer struct {
+	lifecycle
 	mu            sync.RWMutex
 	groups        sync.Map
 	cfg           Config
@@ -28,6 +31,10 @@ type DeviceGroup struct {
 }
 
 func (srv *RttyServer) Run() error {
+	return srv.RunContext(context.Background())
+}
+
+func (srv *RttyServer) RunContext(ctx context.Context) error {
 	log.Debug().Msgf("%+v", srv.cfg)
 
 	// Initialize database (always)
@@ -36,7 +43,10 @@ func (srv *RttyServer) Run() error {
 		return err
 	}
 	srv.db = db
-	defer db.Close()
+	defer func() {
+		db.Close()
+		log.Info().Msg("Database closed; shutdown complete")
+	}()
 
 	// Sync admin user: use configured password, or default "admin" if not set
 	adminPassword := srv.cfg.Password
@@ -49,14 +59,32 @@ func (srv *RttyServer) Run() error {
 		return err
 	}
 
+	srv.serviceErrors = make(chan error, 4)
 	if srv.cfg.PprofAddr != "" {
-		go srv.ListenPprof()
+		srv.startService(srv.ListenPprof)
 	}
+	srv.startService(srv.ListenDevices)
+	srv.startService(srv.ListenHttpProxy)
+	srv.startService(func() { srv.reportServiceError(srv.ListenAPI()) })
 
-	go srv.ListenDevices()
-	go srv.ListenHttpProxy()
-
-	return srv.ListenAPI()
+	var runErr error
+	select {
+	case <-ctx.Done():
+		log.Info().Msg("Shutdown requested; closing listeners and connections")
+	case runErr = <-srv.serviceErrors:
+		log.Error().Err(runErr).Msg("Listener failed; shutting down")
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		// Never close SQLite while admitted handlers can still write to it.
+		// A second termination signal restores the OS's force-exit behavior.
+		log.Warn().Err(err).Msg("Cleanup is taking longer than expected; waiting for handlers (press Ctrl+C again to force exit)")
+		srv.work.Wait()
+		return err
+	}
+	log.Info().Msg("Connections closed; closing database")
+	return runErr
 }
 
 func (srv *RttyServer) ListenPprof() {
@@ -75,6 +103,7 @@ func (srv *RttyServer) ListenPprof() {
 
 	ln, err := net.Listen("tcp", srv.cfg.PprofAddr)
 	if err != nil {
+		srv.reportServiceError(err)
 		log.Error().Err(err).Msgf("Failed to start pprof server")
 		return
 	}
@@ -89,7 +118,7 @@ func (srv *RttyServer) ListenPprof() {
 	}
 	log.Info().Msgf("Access pprof at: http://%s:%d/debug/pprof/", host, lnAddr.Port)
 
-	err = http.Serve(ln, nil)
+	err = srv.serveHTTP(ln, http.DefaultServeMux)
 	if err != nil {
 		log.Error().Err(err).Msgf("pprof server failed")
 	}

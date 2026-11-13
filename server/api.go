@@ -147,7 +147,14 @@ func (srv *RttyServer) ListenAPI() error {
 
 	log.Info().Msgf("Listen users on: %s", ln.Addr().(*net.TCPAddr))
 
-	return r.RunListener(ln)
+	defer func() {
+		a.accessMu.Lock()
+		defer a.accessMu.Unlock()
+		for id := range a.access {
+			a.revokeUser(id)
+		}
+	}()
+	return srv.serveHTTP(ln, r)
 }
 
 func isLocalRequest(c *gin.Context) bool {

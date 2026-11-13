@@ -12,6 +12,7 @@
         <el-button @click="rttyCmd.showHistory()">{{ $t('cmd.history') }}</el-button>
       </el-space>
       <el-space>
+        <LanguageSelect />
         <span style="color: var(--rttys-text-secondary); font-size: 14px">
           <el-icon><UserIcon /></el-icon> {{ currentUser }}
           <el-tag v-if="currentRole === 'admin'" type="danger" size="small" style="margin-left: 4px">Admin</el-tag>
@@ -135,6 +136,7 @@ import { useI18n } from 'vue-i18n'
 import { InternetExplorer as IEIcon } from '@vicons/fa'
 import { Terminal as TerminalIcon } from '@vicons/ionicons5'
 import { Edit as EditIcon, User as UserIcon } from '@element-plus/icons-vue'
+import LanguageSelect from '../components/LanguageSelect.vue'
 import RttyCmd from '../components/RttyCmd.vue'
 import { commandQueue, deviceListQueue } from '../commandSupport'
 import RttyWeb from '../components/RttyWeb.vue'

@@ -4,12 +4,11 @@ import 'element-plus/theme-chalk/dark/css-vars.css'
 import * as ElementPlusIconsVue from '@element-plus/icons-vue'
 import zhCN from 'element-plus/dist/locale/zh-cn'
 import en from 'element-plus/dist/locale/en'
-import { useI18n } from 'vue-i18n'
+import i18n from '../i18n'
 import { computed } from 'vue'
 
 export const locale = computed(() => {
-  const { locale } = useI18n()
-  return locale.value === 'zh-CN' ? zhCN : en
+  return i18n.global.locale.value === 'zh-CN' ? zhCN : en
 })
 
 export default {

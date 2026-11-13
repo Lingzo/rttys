@@ -17,6 +17,11 @@ server embeds `server/assets/`, so use `make ui` / `make server` to install the
 output for a server build. Large JS/CSS assets are gzip-compressed and their
 uncompressed originals are removed.
 
+The login page and device list offer **简体中文 / English** selectors in the
+upper-right corner. The preference is stored as `rttys.language` in localStorage;
+without a saved choice, browser language determines the initial language.
+Element Plus, the page title and the HTML language follow the global locale.
+
 Device selections, notes and history operations use `(group, device ID)`.
 Encode IDs in URL paths and pass the group explicitly for device operations.
 For history GET, no group parameter means all authorized groups; `group=` means

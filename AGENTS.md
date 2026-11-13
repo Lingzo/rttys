@@ -46,6 +46,7 @@ Server sources are mostly in one `main` package:
 | `server.go`, `device.go` | Groups, device listeners, registration and protocol |
 | `api.go`, `access.go` | HTTP routes, authentication, permissions and session revocation |
 | `user.go` | Browser terminal WebSocket connections |
+| `shutdown.go`, `signal_*.go` | Connection/work tracking and signal-driven shutdown |
 | `http.go` | Device HTTP proxy sessions |
 | `command.go` | Remote command request/response handling |
 | `database.go`, `migration_identity.go` | SQLite CRUD, backups and schema migration |
@@ -72,6 +73,10 @@ web/API `:5913`; the HTTP proxy port is auto-assigned.
   startup. The UI cannot edit/delete this built-in account.
 - SQLite schema migration is transactional and tracked by `PRAGMA user_version`.
   Preserve old data and document irreversible changes and backup compatibility.
+- Server shutdown stops admission and closes tracked listeners/connections,
+  including hijacked WebSockets and half-open device sockets. Wait for admitted
+  handlers before closing SQLite. Do not use `log.Fatal` in listener goroutines;
+  propagate failures through `reportServiceError` so cleanup can run.
 - Each client reconnect attempt owns a separate transport/session lifecycle.
   Late goroutines must never write to the next connection. Cleanup is idempotent;
   network I/O must not hold shared lifecycle locks.
@@ -104,7 +109,14 @@ npm --prefix server/ui run build
 
 Tests cover permissions/session revocation, group-qualified device storage,
 legacy migration/backup round trips, commands, and client lifecycle/ACK cleanup.
-Frontend tests use Node's test runner in `server/ui/tests/`.
+Frontend tests use Node's test runner in `server/ui/tests/`. Shutdown integration
+coverage includes registered and half-open devices, proxy sockets, WebSockets,
+partial HTTP requests, listener startup failure, and database integrity.
+
+Language preferences live in `server/ui/src/i18n/language.js`; initialize i18n
+in composition mode and call `useI18n` only at the top level of component setup.
+Language selectors are on login/home pages; keep Element Plus locale and page
+metadata reactive to the global language.
 
 `server/rttys_stress_test.go` is an external-device integration/stress test. It
 starts a server and requires clients connected with `-f username`; do not run it
