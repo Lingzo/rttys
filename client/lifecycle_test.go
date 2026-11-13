@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zhaojh329/rtty-go/proto"
+	"rttys.local/client/proto"
 )
 
 func TestConcurrentSessionCleanup(t *testing.T) {

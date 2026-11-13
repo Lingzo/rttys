@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/zhaojh329/rtty-go/proto"
-	"github.com/zhaojh329/rtty-go/utils"
+	"rttys.local/client/proto"
+	"rttys.local/client/utils"
 
 	"github.com/rs/zerolog/log"
 )

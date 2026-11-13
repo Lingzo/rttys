@@ -4,7 +4,7 @@
 
 This is a Go workspace containing the device client and the rttys server:
 
-- `client/`: module `github.com/zhaojh329/rtty-go`; device connections, terminals,
+- `client/`: module `rttys.local/client`; device connections, terminals,
   remote commands and HTTP/file tunnelling. Platform-specific implementations
   use `_unix.go` / `_windows.go` files and build tags.
 - `server/`: module `github.com/zhaojh329/rttys/v5`; Gin API, device management,

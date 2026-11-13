@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog/log"
-	"github.com/zhaojh329/rtty-go/proto"
+	"rttys.local/client/proto"
 )
 
 const (

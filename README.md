@@ -7,11 +7,23 @@ Go device client and the server with its Vue web UI.
 
 | Path | Contents |
 | --- | --- |
-| `client/` | Device client (`github.com/zhaojh329/rtty-go`) |
+| `client/` | Device client (`rttys.local/client`) |
 | `server/` | Server, API, SQLite storage and embedded assets (`github.com/zhaojh329/rttys/v5`) |
 | `server/ui/` | Vue 3 + Vite web UI |
 | `go.work` | Go workspace joining the two modules |
 | `dist/` | Local build output; not tracked by Git |
+
+## Local packages and dependencies
+
+`rttys.local/client` is the client module's local name, not a downloaded
+third-party dependency. Its `proto`, `log` and `utils` packages are source
+folders under `client/`; Go resolves them within the main module, even with
+`GOWORK=off`. No upstream rtty-go module is required.
+
+External Go dependencies remain version-pinned in each `go.mod`, with checksums
+in `go.sum`. Keep checksum verification enabled and review dependency updates;
+pinning prevents silent upgrades but does not prove a version is vulnerability-
+free. Vendoring is not enabled.
 
 ## Build
 

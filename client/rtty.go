@@ -20,7 +20,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/shirou/gopsutil/v3/host"
 	"github.com/valyala/bytebufferpool"
-	"github.com/zhaojh329/rtty-go/proto"
+	"rttys.local/client/proto"
 )
 
 const (

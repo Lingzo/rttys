@@ -14,7 +14,7 @@ import (
 	"github.com/kylelemons/go-gypsy/yaml"
 	"github.com/rs/zerolog/log"
 	"github.com/urfave/cli/v3"
-	"github.com/zhaojh329/rtty-go/proto"
+	"rttys.local/client/proto"
 )
 
 type Config struct {

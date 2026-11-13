@@ -1,4 +1,4 @@
-module github.com/zhaojh329/rtty-go
+module rttys.local/client
 
 go 1.25.0
 

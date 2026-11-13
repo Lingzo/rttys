@@ -11,7 +11,7 @@ import (
 	"runtime"
 	"runtime/debug"
 
-	xlog "github.com/zhaojh329/rtty-go/log"
+	xlog "rttys.local/client/log"
 
 	"github.com/rs/zerolog/log"
 	"github.com/sevlyar/go-daemon"
