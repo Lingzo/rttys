@@ -27,5 +27,11 @@ Encode IDs in URL paths and pass the group explicitly for device operations.
 For history GET, no group parameter means all authorized groups; `group=` means
 ungrouped devices only.
 
+Keep the UI quiet by default: selection actions appear only when devices are
+selected; execution/history explanations live in collapsed details. Keep the
+non-cancellation warning and destructive-action confirmations visible. Storage
+warnings indicate a failed save, not the normal debounce interval. Successful
+copy/paste and immediately visible note updates do not need success toasts.
+
 See the root [`README.md`](../../README.md) for workspace commands and
 [`server/MIGRATIONS.md`](../MIGRATIONS.md) for upgrade/API compatibility notes.

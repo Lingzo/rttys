@@ -149,7 +149,7 @@ const onContextmenuClick = (name) => {
   if (name === 'copy') {
     const text = term.getSelection()
     if (text)
-      copyText(text).then(() => ElMessage.success(t('Copied to clipboard')))
+      copyText(text).catch(() => ElMessage.error(t('Copy failed')))
   } else if (name === 'paste') {
     pasteFromClipboard()
   } else if (name === 'clear') {
@@ -165,9 +165,9 @@ const onContextmenuClick = (name) => {
   } else if (name === 'font-') {
     updateFontSize(-1)
   } else if (name === 'upload') {
-    ElMessage.success(t('Please execute command "rtty -R" in current terminal!'))
+    ElMessage.info(t('Please execute command "rtty -R" in current terminal!'))
   } else if (name === 'download') {
-    ElMessage.success(t('Please execute command "rtty -S file" in current terminal!'))
+    ElMessage.info(t('Please execute command "rtty -S file" in current terminal!'))
   } else if (name === 'split-left') {
     emit('split', props.panelId, 'left')
   } else if (name === 'split-right') {
@@ -194,7 +194,6 @@ const pasteFromClipboard = async() => {
     const text = await navigator.clipboard.readText()
     if (text) {
       sendTermData(text)
-      ElMessage.success(t('Pasted from clipboard'))
     }
   } catch (error) {
     if (error.name === 'NotAllowedError') {

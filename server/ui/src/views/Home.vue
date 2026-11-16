@@ -28,13 +28,10 @@
       <el-tabs v-model="activeTab">
         <el-tab-pane :label="$t('Online Devices')" name="online">
           <el-card>
-            <div class="selection-bar">
-              <span>{{ t('devices.selectionHint') }}</span>
-              <template v-if="selection.length">
-                <span>{{ t('devices.selected', { count: selection.length, groups: selectedGroupCount }) }}</span>
-                <el-button link type="primary" @click="selectAllMatching">{{ t('devices.selectMatching', { count: filteredDevices.length }) }}</el-button>
-                <el-button link @click="clearSelection">{{ t('devices.clearSelection') }}</el-button>
-              </template>
+            <div v-if="selection.length" class="selection-bar">
+              <span :title="t('devices.selectionHint')">{{ t('devices.selected', { count: selection.length, groups: selectedGroupCount }) }}</span>
+              <el-button link type="primary" @click="selectAllMatching">{{ t('devices.selectMatching', { count: filteredDevices.length }) }}</el-button>
+              <el-button link @click="clearSelection">{{ t('devices.clearSelection') }}</el-button>
             </div>
             <el-table ref="deviceTable" :row-key="deviceKey" height="calc(100vh - 320px)" v-loading="loading" :data="pagedevlists" :empty-text="$t('No devices connected')" @selection-change='handleSelection'>
               <el-table-column type="selection" reserve-selection width="40" />
@@ -56,9 +53,9 @@
               <el-table-column prop="description" :label="$t('Description')" show-overflow-tooltip width="130" />
               <el-table-column :label="$t('Note')" min-width="150">
                 <template #default="{ row }">
-                  <div class="note-cell" @click="editNote(row)">
+                  <div class="note-cell" :title="$t('Edit Note')" @click="editNote(row)">
                     <span v-if="row.note">{{ row.note }}</span>
-                    <span v-else class="note-placeholder">{{ $t('Click to add note') }}</span>
+                    <span v-else class="note-placeholder">—</span>
                     <el-icon class="note-edit-icon"><EditIcon /></el-icon>
                   </div>
                 </template>
@@ -343,7 +340,6 @@ const saveNote = () => {
     if (dev) dev.note = noteDialog.note
     handleSearch()
     noteDialog.visible = false
-    ElMessage.success(t('Note saved'))
   }).catch(() => {
     ElMessage.error(t('Failed to save note'))
   })
@@ -383,7 +379,6 @@ const filterHistory = () => {
 const deleteHistory = (device) => {
   axios.delete(`/device-history/${encodeURIComponent(device.devid)}`, { params: { group: device.group || '' } }).then(() => {
     getHistory()
-    ElMessage.success(t('Deleted'))
   }).catch(() => {
     ElMessage.error(t('Delete failed'))
   })

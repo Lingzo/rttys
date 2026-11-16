@@ -8,7 +8,13 @@
         <el-input v-model="cmdData.cmd" type="textarea" :rows="10" :placeholder="t('cmd.scriptPlaceholder')" />
       </el-form-item>
     </el-form>
-    <el-alert :title="t('cmd.shellHint')" type="info" :closable="false" />
+    <div class="command-help">
+      <span class="execution-warning">{{ t('cmd.executionWarning') }}</span>
+      <details class="help-details">
+        <summary>{{ t('cmd.executionHelp') }}</summary>
+        <p>{{ t('cmd.shellHint') }}</p>
+      </details>
+    </div>
     <template #footer>
       <el-button @click="showHistory">{{ t('cmd.history') }}</el-button>
       <el-button @click="cmdModal = false">{{ $t('Cancel') }}</el-button>
@@ -16,10 +22,15 @@
     </template>
   </el-dialog>
   <el-dialog v-model="historyModal" :title="t('cmd.history')" width="min(1100px, 95vw)">
-    <p>{{ t('cmd.historyHint') }}</p>
-    <el-alert v-if="!persistence.saved" :title="t('cmd.unsaved')" type="warning" :closable="false" />
-    <p>{{ t('cmd.storageUsage', { count: history.length, size: (persistence.bytes / 1024).toFixed(1) }) }}</p>
-    <el-alert v-if="history.length >= 100 || persistence.bytes > 4 * 1024 * 1024" :title="t('cmd.largeHistory')" type="warning" :closable="false" />
+    <details class="history-help help-details">
+      <summary>
+        {{ t('cmd.historyHelp') }}
+        <span v-if="history.length"> · {{ t('cmd.storageUsage', { count: history.length, size: (persistence.bytes / 1024).toFixed(1) }) }}</span>
+      </summary>
+      <p>{{ t('cmd.historyHint') }}</p>
+    </details>
+    <el-alert v-if="persistence.failed" :title="t('cmd.unsaved')" type="warning" :closable="false" />
+    <el-alert v-else-if="history.length >= 100 || persistence.bytes > 4 * 1024 * 1024" :title="t('cmd.largeHistory')" type="warning" :closable="false" />
     <el-space wrap style="margin-bottom: 16px">
       <el-select v-model="selectedId" style="width: 400px">
         <el-option v-for="run in history" :key="run.id" :value="run.id"
@@ -46,11 +57,16 @@
       <el-table :data="filteredResponses" row-key="key" :empty-text="$t('No Response')">
         <el-table-column type="expand" width="40">
           <template #default="{ row }">
-            <p>{{ $t('Error Code') }}: {{ row.err ?? '—' }} · {{ $t('Error Message') }}: {{ row.msg || '—' }}</p>
-            <p>{{ $t('Stdout') }}</p>
-            <pre class="output">{{ filterLines(row.stdout) }}</pre>
-            <p>{{ $t('Stderr') }}</p>
-            <pre class="output">{{ filterLines(row.stderr) }}</pre>
+            <p v-if="row.err || row.msg">{{ $t('Error Code') }}: {{ row.err ?? '—' }} · {{ $t('Error Message') }}: {{ row.msg || '—' }}</p>
+            <template v-if="row.stdout">
+              <p>{{ $t('Stdout') }}</p>
+              <pre class="output">{{ filterLines(row.stdout) }}</pre>
+            </template>
+            <template v-if="row.stderr">
+              <p>{{ $t('Stderr') }}</p>
+              <pre class="output">{{ filterLines(row.stderr) }}</pre>
+            </template>
+            <p v-if="!row.err && !row.msg && !row.stdout && !row.stderr">{{ t('cmd.noOutput') }}</p>
           </template>
         </el-table-column>
         <el-table-column prop="id" :label="$t('Device ID')" min-width="180" />
@@ -234,6 +250,30 @@ defineExpose({ showCmdForm, showHistory, resetCmdData: () => cmdForm.value?.rese
 </script>
 
 <style scoped>
+.command-help {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.execution-warning {
+  color: var(--el-color-warning);
+}
+.help-details {
+  color: var(--rttys-text-secondary, #9a9cb8);
+  font-size: 13px;
+}
+.help-details summary {
+  cursor: pointer;
+}
+.help-details p {
+  line-height: 1.6;
+  margin: 8px 0;
+}
+.history-help {
+  margin-bottom: 12px;
+}
 .summary {
   white-space: nowrap;
   overflow: hidden;

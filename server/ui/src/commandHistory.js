@@ -35,11 +35,12 @@ export function useCommandHistory(t) {
     history.value = []
   }
 
-  const persistence = reactive({ saved: false, bytes: 0 })
+  const persistence = reactive({ saved: false, failed: false, bytes: 0 })
   let timer
   const flush = () => {
     clearTimeout(timer)
-    Object.assign(persistence, persistHistory(storage, storageKey, history.value))
+    const result = persistHistory(storage, storageKey, history.value)
+    Object.assign(persistence, result, { failed: !result.saved })
   }
   effectScope(true).run(() => watch(history, () => {
     persistence.saved = false

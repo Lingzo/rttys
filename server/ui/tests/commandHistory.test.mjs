@@ -56,6 +56,24 @@ test('quota failure keeps memory and previous snapshot; manual cleanup can resto
   assert.equal(JSON.parse(env.data.get(env.key))[0].script, 'new')
 })
 
+test('pending saves stay quiet; only actual persistence failures need a warning', async() => {
+  const env = environment('warning-test')
+  const store = useCommandHistory(translate)
+  assert.equal(store.persistence.failed, false)
+  store.history.value.push({ id: 'run', script: 'test', responses: [] })
+  await nextTick()
+  assert.equal(store.persistence.saved, false)
+  assert.equal(store.persistence.failed, false)
+  const save = env.storage.setItem
+  env.storage.setItem = () => { throw new Error('QuotaExceededError') }
+  store.flush()
+  assert.equal(store.persistence.failed, true)
+  env.storage.setItem = save
+  store.flush()
+  assert.equal(store.persistence.saved, true)
+  assert.equal(store.persistence.failed, false)
+})
+
 test('pagehide flushes the latest results before a debounced save', async() => {
   const env = environment('pagehide-test')
   const store = useCommandHistory(translate)
