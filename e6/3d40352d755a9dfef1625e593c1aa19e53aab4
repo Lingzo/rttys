@@ -1,0 +1,60 @@
+server/device.go
+  s_2c0eb9d1bd5728::t_0f712bded0c48e 20,47,158,246-254,263-266,278-280,330,335-340,409-412,419
+client/main.go
+  s_2c0eb9d1bd5728::t_81b3199f1a5a1a 106-107
+server/proto/proto.go
+  s_2c0eb9d1bd5728::t_66e6f917c7a962 14,131-135,221,223
+client/http.go
+  s_2c0eb9d1bd5728::t_cb68bfb4ea6b08 70,154,160-163,165
+server/ui/src/App.vue
+  s_2c0eb9d1bd5728::t_cf49bafa7565df 19-20,39-49,51-52
+  s_2c0eb9d1bd5728::t_5a3630a41f33b8 29-31
+client/security_fixes_test.go
+  s_2c0eb9d1bd5728::t_ce8e0a7eff49a4 1-61
+server/api.go
+  s_2c0eb9d1bd5728::t_ba448a2d069b24 161-164,214-217,334-347,351-353,437,464,608-609,618-633,640,643,649-651,655-656,666,670-671,820-826,1174-1175
+  s_2c0eb9d1bd5728::t_a1d2f010091139 1176
+server/http.go
+  s_2c0eb9d1bd5728::t_f331b09f1b0cbd 167,208-209,231-232,237,244,253-257,263,266,275-276,278,363,445-448,536-539
+client/proto/proto.go
+  s_2c0eb9d1bd5728::t_fa5461d1fccb7e 14,131-135,221,223
+server/main.go
+  s_2c0eb9d1bd5728::t_5f696ba3c54f43 194-201
+server/http_session_test.go
+  s_2c0eb9d1bd5728::t_0a4c6d2a36822d 160-165
+server/security_fixes_test.go
+  s_2c0eb9d1bd5728::t_30899f41060acc 1-100,103-274
+  s_2c0eb9d1bd5728::t_f81da3b021fa33 101-102
+client/file_unix.go
+  s_2c0eb9d1bd5728::t_dfbb0e47d43778 18,76-87,162,167-168,216-225,227-236,240-247,366-370,375,382-384
+  s_2c0eb9d1bd5728::t_809872ea44c08a 385
+server/ui/src/components/RttyWeb.vue
+  s_2c0eb9d1bd5728::t_918a65040b1e00 51,74,123,126,129,131
+client/file_security_unix_test.go
+  s_2c0eb9d1bd5728::t_388294d556ee79 1-113
+client/cmd.go
+  s_2c0eb9d1bd5728::t_82c7d0eb8a156b 12,24-26,29-49,108-111,130-136,183-198,222-240
+server/server.go
+  s_2c0eb9d1bd5728::t_f1f24e4fcc064f 158,164,171,173
+server/database.go
+  s_2c0eb9d1bd5728::t_c5ce5a63e288e4 74,303-309,317-324,326,335,337-338,342-351,356,360-366,369,408,410-413,578,581-584,586,588,693-700
+  s_2c0eb9d1bd5728::t_0ecfbe33103354 701
+server/user.go
+  s_2c0eb9d1bd5728::t_e044fcbea4a18c 11-12,51-67,71,73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "e63d40352d755a9dfef1625e593c1aa19e53aab4",
+  "prompts": {},
+  "sessions": {
+    "s_2c0eb9d1bd5728": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a273a1-4989-749f-9f98-283da64c1060",
+        "model": "gemini-4-neon"
+      },
+      "human_author": "Albert Lv <altair.albert@gmail.com>"
+    }
+  }
+}
