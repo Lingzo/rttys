@@ -1,0 +1,37 @@
+README.md
+  s_e2bdd1ed935b5f::t_6a3d4711f1003f 64-80
+server/api.go
+  s_e2bdd1ed935b5f::t_d5a0ebbf58970e 533-535
+server/http_session_test.go
+  s_e2bdd1ed935b5f::t_4135090cb3a151 1-24,26-150,152-158,168-181
+  s_e2bdd1ed935b5f::t_5a7a72c489b09d 25,151,160-167
+  s_e2bdd1ed935b5f::t_cf022365c1071e 159
+  s_e2bdd1ed935b5f::t_523524de2f6f70 182-202
+server/ui/tests/sessionKeepAlive.test.mjs
+  s_e2bdd1ed935b5f::t_1099b3926ef74f 1-83
+server/http.go
+  s_e2bdd1ed935b5f::t_c7ace318a57f07 42-44,51-57,59-84,145,152,206,218-223,297-304,307,411-426,428
+  s_e2bdd1ed935b5f::t_7254c9e1a5d71d 138,142-144,146-151
+  s_e2bdd1ed935b5f::t_78f5cc62930d8e 153
+server/ui/src/App.vue
+  s_e2bdd1ed935b5f::t_184190b3598b19 10-14,17-46
+  s_e2bdd1ed935b5f::t_ec201bcb007c20 47
+server/ui/src/sessionKeepAlive.js
+  s_e2bdd1ed935b5f::t_7439021990a2a4 1-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "b5129c677b98e6b64b9c7897d2d8b2ab947e4a34",
+  "prompts": {},
+  "sessions": {
+    "s_e2bdd1ed935b5f": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a26497-e61b-7376-864b-253c2205255b",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Albert Lv <altair.albert@gmail.com>"
+    }
+  }
+}
