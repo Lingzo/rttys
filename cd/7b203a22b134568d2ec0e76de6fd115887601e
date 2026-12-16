@@ -1,0 +1,127 @@
+client/main.go
+  s_2c0eb9d1bd5728::t_81b3199f1a5a1a 106-107
+server/ui/src/views/Admin.vue
+  s_2c0eb9d1bd5728::t_0dcda94be80323 245,320,323
+  s_2c0eb9d1bd5728::t_e5ecf7a8cb14eb 75,77,149,154,296-309
+  s_2c0eb9d1bd5728::t_230c507d8cb09e 310-311
+server/tls.go
+  s_2c0eb9d1bd5728::t_7b5c7319bf0475 1-327,364-453,462-463,473-542
+  s_2c0eb9d1bd5728::t_f3e5e3cc8a8e95 346,351,357
+  s_2c0eb9d1bd5728::t_8f1989f151a69a 328-345,347-350,352-356,358-363,454-461,464-472
+server/ui/src/App.vue
+  s_2c0eb9d1bd5728::t_cf49bafa7565df 19-20,39-49,51-52
+  s_2c0eb9d1bd5728::t_5a3630a41f33b8 29-31
+  s_e2bdd1ed935b5f::t_184190b3598b19 10-14,17-18,21-28,32-38,50,53-55
+  s_e2bdd1ed935b5f::t_ec201bcb007c20 56
+server/ui/src/i18n/en.json
+  s_2c0eb9d1bd5728::t_0a5820247b3cfb 222-224
+server/server.go
+  s_2c0eb9d1bd5728::t_efabd8f41fd6e3 10,27-28
+  s_2c0eb9d1bd5728::t_f1f24e4fcc064f 161,167,174,176
+server/http.go
+  s_2c0eb9d1bd5728::t_f331b09f1b0cbd 167,228-229,251-255,261,452,534-537,625-628
+  s_2c0eb9d1bd5728::t_da54a8c9ad7b90 187,233-234,239-242,264-265,267-270,272-285,289-290,316-361,363,365-402,591
+  s_e2bdd1ed935b5f::t_7254c9e1a5d71d 138,142-144,146-151
+  s_e2bdd1ed935b5f::t_78f5cc62930d8e 153
+  s_e2bdd1ed935b5f::t_c7ace318a57f07 42-44,51-57,59-84,145,152,206,215-220,306-313,362,506-521,523
+  s_2c0eb9d1bd5728::t_735a571b1e19be 364
+server/proto/proto.go
+  s_2c0eb9d1bd5728::t_66e6f917c7a962 14,131-135,221,223
+Makefile
+  s_2c0eb9d1bd5728::t_251f79972e1e55 50-51
+client/proto/proto.go
+  s_2c0eb9d1bd5728::t_fa5461d1fccb7e 14,131-135,221,223
+server/http_session_test.go
+  s_e2bdd1ed935b5f::t_5a7a72c489b09d 25,151
+  s_e2bdd1ed935b5f::t_523524de2f6f70 180-200
+  s_e2bdd1ed935b5f::t_4135090cb3a151 1-24,26-150,152-158,166-179
+  s_e2bdd1ed935b5f::t_cf022365c1071e 159
+  s_2c0eb9d1bd5728::t_0a4c6d2a36822d 160-165
+client/file_unix.go
+  s_2c0eb9d1bd5728::t_809872ea44c08a 385
+  s_2c0eb9d1bd5728::t_dfbb0e47d43778 18,76-87,162,167-168,216-225,227-236,240-247,366-370,375,382-384
+client/security_fixes_test.go
+  s_2c0eb9d1bd5728::t_ce8e0a7eff49a4 1-61
+server/database.go
+  s_2c0eb9d1bd5728::t_c5ce5a63e288e4 74,303-309,317-324,326,335,337-338,342-351,356,360-366,369,408,410-413,578,581-584,586,588,693-700
+  s_2c0eb9d1bd5728::t_0ecfbe33103354 701
+server/api.go
+  s_2c0eb9d1bd5728::t_a1d2f010091139 1181
+  s_e2bdd1ed935b5f::t_d5a0ebbf58970e 562-564
+  s_2c0eb9d1bd5728::t_2a5700056eaeb7 141
+  s_2c0eb9d1bd5728::t_ba448a2d069b24 164-167,217-220,337-350,354-356,440,468,613-614,623-638,645,648,654-656,660-661,671,675-676,825-831,1179-1180
+  s_2c0eb9d1bd5728::t_a720ab2095cf1e 139-140,443,471
+server/config.go
+  s_2c0eb9d1bd5728::t_992cef54e67d07 38,79
+  s_2c0eb9d1bd5728::t_18b32b34c4bf3e 32-37,73-78
+server/ui/src/sessionKeepAlive.js
+  s_e2bdd1ed935b5f::t_7439021990a2a4 1-48
+server/tls_test.go
+  s_2c0eb9d1bd5728::t_b0530876a15ae8 291,297-326,328
+  s_2c0eb9d1bd5728::t_398e7618c09993 327
+  s_2c0eb9d1bd5728::t_cae832b4b5e558 329
+  s_2c0eb9d1bd5728::t_1ab17d46ebb561 1-216,244-290,292-296
+  s_2c0eb9d1bd5728::t_b7411fc59322cd 217-243
+client/http.go
+  s_2c0eb9d1bd5728::t_cb68bfb4ea6b08 70,154,160-163,165
+server/security_fixes_test.go
+  s_2c0eb9d1bd5728::t_45511c1a813cbf 169,171-174,188-189,191-255
+  s_2c0eb9d1bd5728::t_30899f41060acc 1-100,103-168,170,175-187,190,256-340
+  s_2c0eb9d1bd5728::t_f81da3b021fa33 101-102
+README.md
+  s_e2bdd1ed935b5f::t_6a3d4711f1003f 64-80
+  s_e2bdd1ed935b5f::t_8d12218d37e9f5 81-83
+  s_2c0eb9d1bd5728::t_9d8a9eca536b60 84-110
+server/main.go
+  s_2c0eb9d1bd5728::t_7445916bcd6f81 130-133,190
+  s_2c0eb9d1bd5728::t_df4078ceec9988 129
+  s_2c0eb9d1bd5728::t_5f696ba3c54f43 216-223
+  s_2c0eb9d1bd5728::t_43b82b800c738b 115-128,185-189,191
+server/user.go
+  s_2c0eb9d1bd5728::t_e044fcbea4a18c 11-12,51-67,71,73
+server/ui/src/components/RttyWeb.vue
+  s_2c0eb9d1bd5728::t_918a65040b1e00 51,74,123,126,129,131
+server/rttys.conf
+  s_2c0eb9d1bd5728::t_1cb678b8216f84 15-17,19-20,22-23,29-31,33,36
+  s_2c0eb9d1bd5728::t_da681942c8c618 50-53,60-70
+  s_2c0eb9d1bd5728::t_3916b8e63252ce 72-75
+  s_2c0eb9d1bd5728::t_aeaa8220ca911e 71
+client/file_security_unix_test.go
+  s_2c0eb9d1bd5728::t_388294d556ee79 1-113
+server/ui/tests/sessionKeepAlive.test.mjs
+  s_e2bdd1ed935b5f::t_1099b3926ef74f 1-83
+client/cmd.go
+  s_2c0eb9d1bd5728::t_82c7d0eb8a156b 12,24-26,29-49,108-111,130-136,183-198,222-240
+server/ui/src/views/Home.vue
+  s_2c0eb9d1bd5728::t_0de9b1198c87d0 37-39,42,44,47,49,52-54,56-57,87-91,93,96,98,425-429,433-434,439-444,450
+server/device.go
+  s_2c0eb9d1bd5728::t_0f712bded0c48e 17,45,138,237-245,254-257,269-271,321,326-331,400-403,410
+  s_2c0eb9d1bd5728::t_6b158b7c82b7f8 36,48,106-110,112-113,140-148,154,197-198
+  s_2c0eb9d1bd5728::t_654d88fd4444a4 139
+server/ui/src/i18n/zh-CN.json
+  s_2c0eb9d1bd5728::t_88fc78a96086fc 222-224
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cd7b203a22b134568d2ec0e76de6fd115887601e",
+  "prompts": {},
+  "sessions": {
+    "s_2c0eb9d1bd5728": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a273a1-4989-749f-9f98-283da64c1060",
+        "model": "gemini-4-neon"
+      },
+      "human_author": "Albert Lv <altair.albert@gmail.com>"
+    },
+    "s_e2bdd1ed935b5f": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a26497-e61b-7376-864b-253c2205255b",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Albert Lv <altair.albert@gmail.com>"
+    }
+  }
+}
