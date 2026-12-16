@@ -221,5 +221,22 @@
   "audit.cmd": "Command",
   "View Output": "View Output",
   "Copy Install Cmd": "Install Cmd",
-  "Install command copied": "Install command copied"
+  "Install command copied": "Install command copied",
+  "TLS encrypted": "TLS encrypted",
+  "Plaintext connection": "Plaintext connection",
+  "Upload": "Upload",
+  "Download": "Download",
+  "Virtual Keyboard": "Virtual Keyboard",
+  "Reconnect": "Reconnect",
+  "Drop file here to upload to device": "Drop file here to upload to device",
+  "Drop file here or click to select": "Drop file here or click to select",
+  "Uploading": "Uploading",
+  "Downloading": "Downloading",
+  "Download file from device": "Download file from device",
+  "File path": "File path",
+  "Enter file path on device (e.g. /tmp/app.log)": "Enter file path on device (e.g. /tmp/app.log)",
+  "File transfer cancelled": "File transfer cancelled",
+  "File uploaded": "File uploaded",
+  "File downloaded": "File downloaded",
+  "The file you will upload is too large(> 2 GB)": "The file you will upload is too large (> 2 GB)"
 }

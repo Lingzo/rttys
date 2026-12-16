@@ -221,5 +221,22 @@
   "audit.cmd": "执行命令",
   "View Output": "查看输出",
   "Copy Install Cmd": "复制安装命令",
-  "Install command copied": "已复制安装命令"
+  "Install command copied": "已复制安装命令",
+  "TLS encrypted": "TLS 加密连接",
+  "Plaintext connection": "明文连接（旧客户端）",
+  "Upload": "上传",
+  "Download": "下载",
+  "Virtual Keyboard": "虚拟键盘",
+  "Reconnect": "重新连接",
+  "Drop file here to upload to device": "释放文件以上传到设备",
+  "Drop file here or click to select": "将文件拖到此处，或点击选择文件",
+  "Uploading": "正在上传",
+  "Downloading": "正在下载",
+  "Download file from device": "从设备下载文件",
+  "File path": "文件路径",
+  "Enter file path on device (e.g. /tmp/app.log)": "请输入设备上的文件路径（例如 /tmp/app.log）",
+  "File transfer cancelled": "文件传输已取消",
+  "File uploaded": "文件上传完成",
+  "File downloaded": "文件下载完成",
+  "The file you will upload is too large(> 2 GB)": "上传的文件过大（不能超过 2 GB）"
 }

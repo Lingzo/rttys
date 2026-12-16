@@ -8,7 +8,7 @@
 <script setup>
 import RttySplitter from '../components/RttySplitter.vue'
 import RttyTerm from '../components/RttyTerm.vue'
-import { ref, computed, onMounted, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 
@@ -61,11 +61,16 @@ const moveTerminalsToPlaceholders = () => {
   })
 }
 
-onMounted(() => moveTerminalsToPlaceholders())
-
 const handleResize = () => dispatchEventRttyResize()
 
-window.addEventListener('resize', handleResize)
+onMounted(() => {
+  moveTerminalsToPlaceholders()
+  window.addEventListener('resize', handleResize)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', handleResize)
+})
 
 const dispatchEventRttyResize = () => window.dispatchEvent(new CustomEvent('rtty-resize'))
 

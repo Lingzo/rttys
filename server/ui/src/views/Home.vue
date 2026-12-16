@@ -35,23 +35,35 @@
             </div>
             <el-table ref="deviceTable" :row-key="deviceKey" height="calc(100vh - 320px)" v-loading="loading" :data="pagedevlists" :empty-text="$t('No devices connected')" @selection-change='handleSelection'>
               <el-table-column type="selection" reserve-selection width="44" />
-              <el-table-column prop="id" :label="$t('Device ID')" width="180" show-overflow-tooltip />
-              <el-table-column prop="group" :label="$t('Group')" width="130" show-overflow-tooltip>
+              <el-table-column prop="id" :label="$t('Device ID')" width="190" show-overflow-tooltip>
+                <template #default="{ row }">
+                  <span class="dev-id-cell">
+                    <el-tooltip :content="row.tls ? $t('TLS encrypted') : $t('Plaintext connection')" placement="top">
+                      <el-icon :class="row.tls ? 'tls-on' : 'tls-off'" size="14">
+                        <LockIcon v-if="row.tls" />
+                        <UnlockIcon v-else />
+                      </el-icon>
+                    </el-tooltip>
+                    <span class="dev-id-text">{{ row.id }}</span>
+                  </span>
+                </template>
+              </el-table-column>
+              <el-table-column prop="group" :label="$t('Group')" width="120" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.group || t('ungrouped') }}</template>
               </el-table-column>
-              <el-table-column :label="$t('Connected time')" width="170">
+              <el-table-column :label="$t('Connected time')" width="160">
                 <template #default="{ row }">
                   <span class="time-cell">{{ formatTime(row.connected) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column :label="$t('Uptime')" width="170">
+              <el-table-column :label="$t('Uptime')" width="160">
                 <template #default="{ row }">
                   <span class="time-cell">{{ formatTime(row.uptime) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column prop="ipaddr" :label="$t('ipaddr')" width="145" show-overflow-tooltip />
-              <el-table-column prop="description" :label="$t('Description')" show-overflow-tooltip min-width="240" />
-              <el-table-column :label="$t('Note')" min-width="200">
+              <el-table-column prop="ipaddr" :label="$t('ipaddr')" width="140" show-overflow-tooltip />
+              <el-table-column prop="description" :label="$t('Description')" show-overflow-tooltip min-width="200" />
+              <el-table-column :label="$t('Note')" min-width="160">
                 <template #default="{ row }">
                   <div class="note-cell" :title="row.note || $t('Edit Note')" @click="editNote(row)">
                     <span v-if="row.note" class="note-text">{{ row.note }}</span>
@@ -60,7 +72,7 @@
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column width="100">
+              <el-table-column width="100" fixed="right">
                 <template #default="{ row }">
                   <el-space size="large">
                 <el-icon size="25" color="#e0e0e0" style="cursor:pointer;" @click="connectDevice(row)"><TerminalIcon /></el-icon>
@@ -132,7 +144,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { InternetExplorer as IEIcon } from '@vicons/fa'
 import { Terminal as TerminalIcon } from '@vicons/ionicons5'
-import { Edit as EditIcon, User as UserIcon } from '@element-plus/icons-vue'
+import { Edit as EditIcon, User as UserIcon, Lock as LockIcon, Unlock as UnlockIcon } from '@element-plus/icons-vue'
 import LanguageSelect from '../components/LanguageSelect.vue'
 import RttyCmd from '../components/RttyCmd.vue'
 import { commandQueue, deviceListQueue } from '../commandSupport'
@@ -446,6 +458,30 @@ onMounted(() => {
 .time-cell {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.dev-id-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.dev-id-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tls-on {
+  flex-shrink: 0;
+  color: #67c23a;
+}
+
+.tls-off {
+  flex-shrink: 0;
+  color: #909399;
 }
 
 .note-cell {
