@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"sync"
 
 	"github.com/valyala/bytebufferpool"
 )
@@ -127,10 +128,11 @@ func NewMsgReaderWriter(role Role, conn net.Conn) *MsgReaderWriter {
 type MsgReaderWriter struct {
 	minimumMsgLens map[byte]int
 
-	conn net.Conn
-	br   *bufio.Reader
-	head [3]byte
-	buf  []byte
+	conn    net.Conn
+	br      *bufio.Reader
+	head    [3]byte
+	buf     []byte
+	writeMu sync.Mutex
 }
 
 func (msg *MsgReaderWriter) Read() (byte, []byte, error) {
@@ -216,7 +218,9 @@ func (msg *MsgReaderWriter) Write(typ byte, data ...any) error {
 
 	binary.BigEndian.PutUint16(bb.B[1:], uint16(total))
 
+	msg.writeMu.Lock()
 	_, err := bb.WriteTo(msg.conn)
+	msg.writeMu.Unlock()
 
 	return err
 }

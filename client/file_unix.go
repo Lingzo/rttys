@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -72,7 +73,18 @@ func handleFileMsg(cli *RttyClient, data []byte) error {
 	case proto.MsgTypeFileData:
 		if len(data) > 0 {
 			if s.fc.file != nil {
-				s.fc.file.Write(data)
+				if uint32(len(data)) > s.fc.remainSize {
+					log.Error().Msgf("file data exceeds remaining size: got %d, remain %d", len(data), s.fc.remainSize)
+					s.fc.sendControlMsg(MsgTypeFileCtlErr, nil)
+					s.fc.reset()
+					return nil
+				}
+				if _, err := s.fc.file.Write(data); err != nil {
+					log.Error().Err(err).Msg("failed to write downloaded file")
+					s.fc.sendControlMsg(MsgTypeFileCtlErr, nil)
+					s.fc.reset()
+					return nil
+				}
 				s.fc.remainSize -= uint32(len(data))
 				if s.fc.notifyProgress() != nil {
 					s.fc.reset()
@@ -146,13 +158,13 @@ func (ctx *RttyFileContext) detect(data []byte) bool {
 		return true
 	}
 
-	ctx.fifo = fifo
-
 	if ctx.busy {
-		ctx.sendControlMsg(MsgTypeFileCtlBusy, nil)
+		writeFileControlMsg(fifo, MsgTypeFileCtlBusy, nil)
 		fifo.Close()
 		return true
 	}
+
+	ctx.fifo = fifo
 
 	log.Debug().Msgf("detected file operation: sid=%s pid=%d, uid=%d, gid=%d", ctx.ses.sid, pid, uid, gid)
 
@@ -201,9 +213,37 @@ func (ctx *RttyFileContext) detect(data []byte) bool {
 	return true
 }
 
+func isValidDownloadFilename(name string) bool {
+	if name == "" || name == "." || name == ".." {
+		return false
+	}
+	if strings.ContainsAny(name, "/\\\x00") {
+		return false
+	}
+	return filepath.Base(name) == name
+}
+
 func (ctx *RttyFileContext) startDownload(data []byte) {
+	if ctx.fifo == nil {
+		return
+	}
+	if len(data) < 4 {
+		log.Error().Msg("invalid file info payload")
+		ctx.sendControlMsg(MsgTypeFileCtlErr, nil)
+		ctx.reset()
+		return
+	}
+
 	ctx.totalSize = binary.BigEndian.Uint32(data)
 	ctx.remainSize = ctx.totalSize
+
+	name := string(data[4:])
+	if !isValidDownloadFilename(name) {
+		log.Error().Msgf("rejected unsafe download filename: %q", name)
+		ctx.sendControlMsg(MsgTypeFileCtlErr, nil)
+		ctx.reset()
+		return
+	}
 
 	err := utils.CheckSpaceAvailable(ctx.savepath, uint64(ctx.totalSize))
 	if err != nil {
@@ -212,8 +252,6 @@ func (ctx *RttyFileContext) startDownload(data []byte) {
 		ctx.reset()
 		return
 	}
-
-	name := string(data[4:])
 
 	ctx.savepath = filepath.Join(ctx.savepath, name)
 
@@ -325,16 +363,24 @@ func (ctx *RttyFileContext) sendData() {
 	}
 }
 
-func (ctx *RttyFileContext) sendControlMsg(typ byte, data []byte) error {
+func writeFileControlMsg(fifo *os.File, typ byte, data []byte) error {
+	if fifo == nil {
+		return os.ErrClosed
+	}
+
 	buf := [fileCtlMsgSize]byte{typ}
 
 	copy(buf[1:], data)
 
-	if _, err := ctx.fifo.Write(buf[:]); err != nil {
+	if _, err := fifo.Write(buf[:]); err != nil {
 		return err
 	}
 
 	return nil
+}
+
+func (ctx *RttyFileContext) sendControlMsg(typ byte, data []byte) error {
+	return writeFileControlMsg(ctx.fifo, typ, data)
 }
 
 func requestTransferFile(typ byte, path string) {

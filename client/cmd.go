@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"os/exec"
 	"os/user"
@@ -20,9 +21,31 @@ import (
 )
 
 const (
-	rttyCmdRunningLimit = 5
-	rttyCmdExecTimeout  = 30 * time.Second
+	rttyCmdRunningLimit    = 5
+	rttyCmdExecTimeout     = 30 * time.Second
+	rttyCmdMaxOutputBuffer = 64 * 1024
 )
+
+type limitedBuffer struct {
+	buf      bytes.Buffer
+	limit    int
+	overflow bool
+}
+
+func (b *limitedBuffer) Write(p []byte) (int, error) {
+	if b.overflow {
+		return len(p), nil
+	}
+	remain := b.limit - b.buf.Len()
+	if len(p) > remain {
+		if remain > 0 {
+			b.buf.Write(p[:remain])
+		}
+		b.overflow = true
+		return len(p), nil
+	}
+	return b.buf.Write(p)
+}
 
 const (
 	rttyCmdErrNone = iota
@@ -82,9 +105,10 @@ func executeCommand(cli *RttyClient, u *user.User, cmdPath string, params []stri
 
 	setSysProcAttr(cmd, u)
 
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout := &limitedBuffer{limit: rttyCmdMaxOutputBuffer}
+	stderr := &limitedBuffer{limit: rttyCmdMaxOutputBuffer}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 
 	exitCode := 0
 	err := cmd.Run()
@@ -103,8 +127,13 @@ func executeCommand(cli *RttyClient, u *user.User, cmdPath string, params []stri
 		}
 	}
 
-	stdoutBytes := stdout.Bytes()
-	stderrBytes := stderr.Bytes()
+	if stdout.overflow || stderr.overflow {
+		cmdErrReply(cli, token, rttyCmdErrRespTooBig)
+		return
+	}
+
+	stdoutBytes := stdout.buf.Bytes()
+	stderrBytes := stderr.buf.Bytes()
 
 	cmdReply(cli, token, exitCode, stdoutBytes, stderrBytes)
 }
@@ -151,7 +180,22 @@ func parseCmdMsg(data []byte) (string, string, string, []string, error) {
 }
 
 func cmdErrReply(cli *RttyClient, token string, err int) {
-	msg := fmt.Sprintf(`{"token":"%s","attrs":{"err":%d,"msg":"%s"}}`, token, err, cmderr2str(err))
+	msg, _ := json.Marshal(struct {
+		Token string `json:"token"`
+		Attrs struct {
+			Err int    `json:"err"`
+			Msg string `json:"msg"`
+		} `json:"attrs"`
+	}{
+		Token: token,
+		Attrs: struct {
+			Err int    `json:"err"`
+			Msg string `json:"msg"`
+		}{
+			Err: err,
+			Msg: cmderr2str(err),
+		},
+	})
 	cli.WriteMsg(proto.MsgTypeCmd, msg)
 }
 
@@ -175,7 +219,25 @@ func cmderr2str(err int) string {
 func cmdReply(cli *RttyClient, token string, code int, stdout []byte, stderr []byte) {
 	stdoutB64 := base64.StdEncoding.EncodeToString(stdout)
 	stderrB64 := base64.StdEncoding.EncodeToString(stderr)
-	msg := fmt.Sprintf(`{"token":"%s","attrs":{"code":%d,"stdout":"%s","stderr":"%s"}}`, token, code, stdoutB64, stderrB64)
+	msg, _ := json.Marshal(struct {
+		Token string `json:"token"`
+		Attrs struct {
+			Code   int    `json:"code"`
+			Stdout string `json:"stdout"`
+			Stderr string `json:"stderr"`
+		} `json:"attrs"`
+	}{
+		Token: token,
+		Attrs: struct {
+			Code   int    `json:"code"`
+			Stdout string `json:"stdout"`
+			Stderr string `json:"stderr"`
+		}{
+			Code:   code,
+			Stdout: stdoutB64,
+			Stderr: stderrB64,
+		},
+	})
 
 	if len(msg) > 0xffff {
 		cmdErrReply(cli, token, rttyCmdErrRespTooBig)

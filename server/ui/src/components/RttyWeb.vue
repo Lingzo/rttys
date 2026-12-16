@@ -48,7 +48,7 @@ const formData = reactive({
 })
 
 const isValidIP = (addr) => {
-  const ipv4Pattern = '(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)'
+  const ipv4Pattern = '^(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.(25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$'
   return new RegExp(ipv4Pattern).test(addr)
 }
 
@@ -71,7 +71,7 @@ const ruleValidate = {
       return
     }
 
-    if (!Number.isInteger(value) || value < 1 || value > 65536) {
+    if (!Number.isInteger(value) || value < 1 || value > 65535) {
       callback(new Error(t('Invalid port')))
     }
 
@@ -120,15 +120,15 @@ const open = () => {
       if (!path)
         path = '/'
 
-      const addr = encodeURIComponent(`${ipaddr}:${port}${path}`)
+      const addr = encodeURIComponent(`${ipaddr}:${port}`)
 
       const group = dev.group
-      const devid = dev.id
+      const devid = encodeURIComponent(dev.id)
 
       if (group)
-        window.open(`/web2/${group}/${devid}/${proto}/${addr}`)
+        window.open(`/web2/${encodeURIComponent(group)}/${devid}/${proto}/${addr}${path}`)
       else
-        window.open(`/web/${devid}/${proto}/${addr}`)
+        window.open(`/web/${devid}/${proto}/${addr}${path}`)
     }, 100)
   })
 }

@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
 	"net/http"
 	"sync"
@@ -23,6 +24,8 @@ type RttyServer struct {
 	cfg           Config
 	httpProxyPort int
 	db            *Database
+	devTLSConfig  *tls.Config
+	devCertPEM    []byte
 }
 
 type DeviceGroup struct {
@@ -155,20 +158,22 @@ func (srv *RttyServer) AddDevice(dev *Device) bool {
 	return true
 }
 
-func (srv *RttyServer) DelDevice(dev *Device) {
+func (srv *RttyServer) DelDevice(dev *Device) bool {
 	srv.mu.Lock()
 	defer srv.mu.Unlock()
 
 	g := srv.GetGroup(dev.group, false)
 	if g == nil {
-		return
+		return false
 	}
 
 	if deleted := g.devices.CompareAndDelete(dev.id, dev); deleted {
 		if g.count.Add(-1) == 0 {
 			srv.groups.Delete(dev.group)
 		}
+		return true
 	}
+	return false
 }
 
 func (srv *RttyServer) GetGroup(group string, create bool) *DeviceGroup {

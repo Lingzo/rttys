@@ -71,7 +71,7 @@ type BackupData struct {
 }
 
 func InitDB(dbPath string) (*Database, error) {
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(wal)&_pragma=busy_timeout(5000)")
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(wal)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -300,7 +300,13 @@ func (d *Database) CreateUser(username, password, role string, groups []string) 
 		return nil, err
 	}
 
-	result, err := d.db.Exec(
+	tx, err := d.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	result, err := tx.Exec(
 		"INSERT INTO users (username, password, role) VALUES (?, ?, ?)",
 		username, hashed, role,
 	)
@@ -308,9 +314,16 @@ func (d *Database) CreateUser(username, password, role string, groups []string) 
 		return nil, err
 	}
 
-	id, _ := result.LastInsertId()
+	id, err := result.LastInsertId()
+	if err != nil {
+		return nil, err
+	}
 
-	if err := d.SetUserGroups(id, groups); err != nil {
+	if err := setUserGroups(tx, id, groups); err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 
@@ -319,29 +332,41 @@ func (d *Database) CreateUser(username, password, role string, groups []string) 
 
 // UpdateUser updates a user's details. Empty password means no change.
 func (d *Database) UpdateUser(id int64, password, role string, enabled bool, groups []string) error {
+	var hashed string
 	if password != "" {
-		hashed, err := hashPassword(password)
-		if err != nil {
-			return err
-		}
-		_, err = d.db.Exec(
-			"UPDATE users SET password = ?, role = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-			hashed, role, enabled, id,
-		)
-		if err != nil {
-			return err
-		}
-	} else {
-		_, err := d.db.Exec(
-			"UPDATE users SET role = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
-			role, enabled, id,
-		)
+		var err error
+		hashed, err = hashPassword(password)
 		if err != nil {
 			return err
 		}
 	}
 
-	return d.SetUserGroups(id, groups)
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if password != "" {
+		_, err = tx.Exec(
+			"UPDATE users SET password = ?, role = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+			hashed, role, enabled, id,
+		)
+	} else {
+		_, err = tx.Exec(
+			"UPDATE users SET role = ?, enabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+			role, enabled, id,
+		)
+	}
+	if err != nil {
+		return err
+	}
+
+	if err := setUserGroups(tx, id, groups); err != nil {
+		return err
+	}
+
+	return tx.Commit()
 }
 
 // DeleteUser deletes a user by ID.
@@ -380,7 +405,12 @@ func setUserGroups(exec sqlExecer, userID int64, groups []string) error {
 		return err
 	}
 
+	seen := make(map[string]struct{}, len(groups))
 	for _, g := range groups {
+		if _, dup := seen[g]; dup {
+			continue
+		}
+		seen[g] = struct{}{}
 		_, err := exec.Exec(
 			"INSERT INTO user_groups (user_id, group_name) VALUES (?, ?)",
 			userID, g,
@@ -545,13 +575,17 @@ func (d *Database) DeleteDeviceHistory(group, devid string) error {
 // --- Group tokens ---
 
 // GetGroupToken returns the configured token for a device group.
-func (d *Database) GetGroupToken(group string) string {
+func (d *Database) GetGroupToken(group string) (string, error) {
 	var token string
 	err := d.db.QueryRow("SELECT token FROM group_tokens WHERE group_name = ?", group).Scan(&token)
-	if err != nil && err != sql.ErrNoRows {
-		log.Error().Err(err).Msgf("get group token failed: %q", group)
+	if err == sql.ErrNoRows {
+		return "", nil
 	}
-	return token
+	if err != nil {
+		log.Error().Err(err).Msgf("get group token failed: %q", group)
+		return "", err
+	}
+	return token, nil
 }
 
 // SetGroupToken creates or updates the token for a device group.
@@ -655,6 +689,15 @@ func (d *Database) RestoreBackup(data *BackupData) (err error) {
 		if user.Username == "admin" {
 			continue
 		}
+
+		role := user.Role
+		if role == "" {
+			role = "user"
+		}
+		if role != "admin" && role != "user" {
+			return fmt.Errorf("restore backup: invalid role %q for user %q", user.Role, user.Username)
+		}
+		user.Role = role
 
 		var userID int64
 		queryErr := tx.QueryRow("SELECT id FROM users WHERE username = ?", user.Username).Scan(&userID)

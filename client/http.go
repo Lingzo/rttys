@@ -67,6 +67,7 @@ func handleHttpMsg(cli *RttyClient, data []byte) error {
 	conn := &RttyHttpConn{
 		data: make(chan *bytebufferpool.ByteBuffer, 100),
 	}
+	conn.active.Store(time.Now().Add(httpTimeOut).Unix())
 
 	conn.ctx, conn.cancel = context.WithCancel(context.Background())
 
@@ -149,15 +150,19 @@ func (c *RttyHttpConn) run(cli *RttyClient, isHttps bool, saddr [18]byte, daddr 
 
 func (c *RttyHttpConn) enqueue(bb *bytebufferpool.ByteBuffer) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.ctx.Err() != nil {
+		c.mu.Unlock()
 		bytebufferpool.Put(bb)
 		return
 	}
 	select {
 	case c.data <- bb:
-	case <-c.ctx.Done():
+		c.mu.Unlock()
+	default:
+		// Never block the main RttyClient read loop on a slow local HTTP target.
+		c.mu.Unlock()
 		bytebufferpool.Put(bb)
+		c.cancel()
 	}
 }
 

@@ -7,9 +7,53 @@
 <script setup>
 import { locale } from './element-plus'
 import { useI18n } from 'vue-i18n'
-import { watchEffect } from 'vue'
+import { onUnmounted, watch, watchEffect } from 'vue'
+import { useRouter } from 'vue-router'
+import axios from 'axios'
+import { startSessionKeepAlive } from './sessionKeepAlive'
+import { commandQueue } from './commandSupport'
 
 const { t, locale: language } = useI18n({ useScope: 'global' })
+const router = useRouter()
+let stopKeepAlive
+let stopRouteWatch
+let unmounted = false
+let redirecting = false
+const sessionExpired = () => {
+  if (router.currentRoute.value.path === '/login' || redirecting) return
+  redirecting = true
+  stopKeepAlive?.()
+  sessionStorage.removeItem('username')
+  sessionStorage.removeItem('role')
+  commandQueue.clear(new Error(t('cmd.sessionExpired')))
+  router.replace('/login').finally(() => {
+    redirecting = false
+  })
+}
+
+// Handle expired sessions on all management API requests, not just device lists.
+const interceptor = axios.interceptors.response.use(response => response, error => {
+  if (error.response?.status === 401 && !error.config?.signal?.aborted) sessionExpired()
+  return Promise.reject(error)
+})
+router.isReady().then(() => {
+  if (unmounted) return
+  stopRouteWatch = watch(() => router.currentRoute.value.path, path => {
+    stopKeepAlive?.()
+    if (path === '/login') return
+    stopKeepAlive = startSessionKeepAlive({
+      request: options => axios.get('/alive', options),
+      onExpired: sessionExpired
+    })
+  }, { immediate: true })
+})
+onUnmounted(() => {
+  unmounted = true
+  stopRouteWatch?.()
+  stopKeepAlive?.()
+  axios.interceptors.response.eject(interceptor)
+})
+
 watchEffect(() => {
   document.title = t('app.title')
   document.documentElement.lang = language.value

@@ -39,14 +39,49 @@ type HttpProxySession struct {
 	group    string
 	destaddr string
 	https    bool
+	// Authenticated proxies follow their login lifetime. Cleanup checks without
+	// renewing; only actual browser/device traffic renews the login.
+	loginAlive func(renew bool) bool
 }
 
 var httpProxySessions = sync.Map{}
 
 const httpProxySessionsExpire = 15 * time.Minute
 
-func (ses *HttpProxySession) Expire() {
+func (ses *HttpProxySession) Expire() bool {
+	if ses.ctx != nil && ses.ctx.Err() != nil {
+		return false
+	}
+	if ses.loginAlive != nil && !ses.loginAlive(true) {
+		return false
+	}
 	ses.expire.Store(time.Now().Add(httpProxySessionsExpire).Unix())
+	return true
+}
+
+func (ses *HttpProxySession) valid(now time.Time) bool {
+	if ses.ctx != nil && ses.ctx.Err() != nil {
+		return false
+	}
+	if ses.loginAlive != nil {
+		return ses.loginAlive(false)
+	}
+	return now.Unix() <= ses.expire.Load()
+}
+
+// Device responses also count as activity (downloads, SSE and WebSockets).
+// Keep the original connection in doHttpProxy for cancellation and reads.
+type httpProxyConn struct {
+	net.Conn
+	session *HttpProxySession
+}
+
+func (c *httpProxyConn) Write(b []byte) (int, error) {
+	if !c.session.Expire() {
+		c.Close()
+		return 0, net.ErrClosed
+	}
+	return c.Conn.Write(b)
 }
 
 func (ses *HttpProxySession) String() string {
@@ -100,16 +135,20 @@ func httpProxySessionsClean(stopped <-chan struct{}) {
 		case <-ticker.C:
 		}
 
-		httpProxySessions.Range(func(key, value any) bool {
-			ses := value.(*HttpProxySession)
-			if time.Now().Unix() > ses.expire.Load() {
-				log.Debug().Msgf("Http proxy session '%s' expired", key)
-				ses.cancel()
-				httpProxySessions.Delete(key)
-			}
-			return true
-		})
+		httpProxySessionsCleanOnce(time.Now())
 	}
+}
+
+func httpProxySessionsCleanOnce(now time.Time) {
+	httpProxySessions.Range(func(key, value any) bool {
+		ses := value.(*HttpProxySession)
+		if !ses.valid(now) {
+			log.Debug().Msgf("Http proxy session '%s' expired", key)
+			ses.cancel()
+			httpProxySessions.Delete(key)
+		}
+		return true
+	})
 }
 
 var httpBufPool = sync.Pool{
@@ -125,7 +164,7 @@ type HttpBuf struct {
 }
 
 func doHttpProxy(srv *RttyServer, c net.Conn) {
-	defer logPanic()
+	defer recoverPanic()
 	defer c.Close()
 
 	head := bytebufferpool.Get()
@@ -145,7 +184,7 @@ func doHttpProxy(srv *RttyServer, c net.Conn) {
 		return
 	}
 
-	destAddr, host := genDestAddrAndHost(ses.destaddr, ses.https)
+	destAddr, _ := genDestAddrAndHost(ses.destaddr, ses.https)
 
 	var srcAddr [18]byte
 
@@ -164,10 +203,7 @@ func doHttpProxy(srv *RttyServer, c net.Conn) {
 
 	log.Debug().Msgf("new http proxy conn: %s", ses)
 
-	dev.https.Store(srcAddr, c)
-
-	// Rewrite the HTTP host
-	head.WriteString("Host: " + host + "\r\n")
+	dev.https.Store(srcAddr, &httpProxyConn{Conn: c, session: ses})
 
 	sendHttpReq(dev, ses.https, srcAddr[:], destAddr, head.B)
 
@@ -176,26 +212,34 @@ func doHttpProxy(srv *RttyServer, c net.Conn) {
 
 	for {
 		n, err := br.Read(hb.buf)
+		if n > 0 {
+			if !ses.Expire() {
+				return
+			}
+			sendHttpReq(dev, ses.https, srcAddr[:], destAddr, hb.buf[:n])
+		}
 		if err != nil {
 			return
 		}
-		sendHttpReq(dev, ses.https, srcAddr[:], destAddr, hb.buf[:n])
-		ses.Expire()
 	}
 }
 
 func httpReadRequest(conn net.Conn, br *bufio.Reader, head *bytebufferpool.ByteBuffer) *HttpProxySession {
+	const maxHTTPHeaderBytes = 64 * 1024
+
 	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 
 	// First line: GET /index.html HTTP/1.0
-	line, err := br.ReadString('\n')
-	if err != nil {
+	reqLine, err := br.ReadString('\n')
+	if err != nil || len(reqLine) > maxHTTPHeaderBytes {
 		return nil
 	}
 
-	head.WriteString(line)
-
 	sid := ""
+	origHost := ""
+	hasUpgrade := false
+	totalBytes := len(reqLine)
+	var rawHeaders []string
 
 	for {
 		conn.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -204,38 +248,46 @@ func httpReadRequest(conn net.Conn, br *bufio.Reader, head *bytebufferpool.ByteB
 		if err != nil {
 			return nil
 		}
-		if line == "\r\n" {
+		totalBytes += len(line)
+		if totalBytes > maxHTTPHeaderBytes {
+			return nil
+		}
+		if line == "\r\n" || line == "\n" {
 			break
 		}
 
 		k, v, ok := strings.Cut(line, ":")
 		if !ok {
-			break
+			return nil
 		}
 
-		k = strings.ToLower(k)
-		v = strings.TrimLeft(v, " \t")
+		key := strings.ToLower(strings.TrimSpace(k))
+		val := strings.TrimSpace(v)
 
-		if k == "host" {
-			continue
-		}
-
-		head.WriteString(line)
-
-		if k == "cookie" {
-			cookies, err := http.ParseCookie(v)
-			if err != nil {
-				break
+		switch key {
+		case "host":
+			if origHost == "" {
+				origHost = val
 			}
-
-			for _, cookie := range cookies {
-				if cookie.Name == "rtty-http-sid" {
-					sid = cookie.Value
-					break
+		case "upgrade":
+			if val != "" {
+				hasUpgrade = true
+			}
+		case "cookie":
+			if sid == "" {
+				cookies, err := http.ParseCookie(val)
+				if err == nil {
+					for _, cookie := range cookies {
+						if cookie.Name == "rtty-http-sid" {
+							sid = cookie.Value
+							break
+						}
+					}
 				}
 			}
-			break
 		}
+
+		rawHeaders = append(rawHeaders, line)
 	}
 
 	if sid == "" {
@@ -251,9 +303,103 @@ func httpReadRequest(conn net.Conn, br *bufio.Reader, head *bytebufferpool.ByteB
 		return nil
 	}
 
+	proxy := ses.(*HttpProxySession)
+	if !proxy.valid(time.Now()) || !proxy.Expire() {
+		proxy.cancel()
+		httpProxySessions.Delete(sid)
+		sendHTTPErrorResponse(conn, "unauthorized")
+		return nil
+	}
+
 	conn.SetReadDeadline(time.Time{})
 
-	return ses.(*HttpProxySession)
+	_, targetHost := genDestAddrAndHost(proxy.destaddr, proxy.https)
+	targetScheme := "http"
+	if proxy.https {
+		targetScheme = "https"
+	}
+
+	head.WriteString(reqLine)
+	for _, line := range rawHeaders {
+		k, v, _ := strings.Cut(line, ":")
+		key := strings.ToLower(strings.TrimSpace(k))
+		val := strings.TrimSpace(v)
+
+		switch key {
+		case "host":
+			continue
+		case "connection", "proxy-connection":
+			if !hasUpgrade {
+				continue
+			}
+			head.WriteString(line)
+		case "origin":
+			if rewritten, ok := rewriteProxyOrigin(val, origHost, targetScheme, targetHost); ok {
+				head.WriteString("Origin: " + rewritten + "\r\n")
+			} else {
+				head.WriteString(line)
+			}
+		case "referer":
+			if rewritten, ok := rewriteProxyReferer(val, origHost, targetScheme, targetHost); ok {
+				head.WriteString("Referer: " + rewritten + "\r\n")
+			} else {
+				head.WriteString(line)
+			}
+		default:
+			head.WriteString(line)
+		}
+	}
+
+	head.WriteString("Host: " + targetHost + "\r\n")
+	if !hasUpgrade {
+		// Force each plain HTTP request onto its own connection so Host, Origin,
+		// Referer and session validity are applied to every request, not only
+		// the first request on a keep-alive connection.
+		head.WriteString("Connection: close\r\n")
+	}
+	head.WriteString("\r\n")
+
+	return proxy
+}
+
+func sameOriginHost(u *url.URL, reqHost string) bool {
+	if reqHost == "" || u == nil || u.Host == "" {
+		return false
+	}
+	if strings.EqualFold(u.Host, reqHost) {
+		return true
+	}
+	normalize := func(host, scheme string) string {
+		h, p, err := net.SplitHostPort(host)
+		if err != nil {
+			h = host
+			if scheme == "https" {
+				p = "443"
+			} else {
+				p = "80"
+			}
+		}
+		return strings.ToLower(h) + ":" + p
+	}
+	return normalize(u.Host, u.Scheme) == normalize(reqHost, u.Scheme)
+}
+
+func rewriteProxyOrigin(origin, origHost, targetScheme, targetHost string) (string, bool) {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !sameOriginHost(u, origHost) {
+		return "", false
+	}
+	return targetScheme + "://" + targetHost, true
+}
+
+func rewriteProxyReferer(referer, origHost, targetScheme, targetHost string) (string, bool) {
+	u, err := url.Parse(referer)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !sameOriginHost(u, origHost) {
+		return "", false
+	}
+	u.Scheme = targetScheme
+	u.Host = targetHost
+	return u.String(), true
 }
 
 func httpProxyRedirect(a *APIServer, c *gin.Context, group string) {
@@ -303,7 +449,7 @@ func httpProxyRedirect(a *APIServer, c *gin.Context, group string) {
 		}
 	} else {
 		parsed, err := url.Parse(location)
-		if err != nil || (parsed.Scheme != "" && parsed.Scheme != "http" && parsed.Scheme != "https") {
+		if err != nil || strings.ContainsAny(location, "\r\n") || (parsed.Scheme != "" && parsed.Scheme != "http" && parsed.Scheme != "https") {
 			log.Warn().Msgf("rejected invalid HttpProxyRedir header: %s", location)
 			location = ""
 		} else {
@@ -357,8 +503,24 @@ func httpProxyRedirect(a *APIServer, c *gin.Context, group string) {
 		https:    proto == "https",
 	}
 	ses.Expire()
+	info := getSessionInfo(c)
+	if info != nil {
+		loginID, _ := c.Cookie("sid")
+		ses.loginAlive = func(renew bool) bool {
+			a.accessMu.RLock()
+			defer a.accessMu.RUnlock()
+			if info.ctx == nil || info.ctx.Err() != nil {
+				return false
+			}
+			cached, ok := a.sessions.Get(loginID)
+			if !ok || cached != info {
+				return false
+			}
+			return !renew || a.sessions.Expire(loginID, httpSessionExpire)
+		}
+	}
 	httpProxySessions.Store(sid, ses)
-	stop := bindSession(getSessionInfo(c), cancel)
+	stop := bindSession(info, cancel)
 
 	go func() {
 		<-ctx.Done()
@@ -369,6 +531,10 @@ func httpProxyRedirect(a *APIServer, c *gin.Context, group string) {
 	log.Debug().Msgf(`new httpProxySession "%s" for device "%s"`, sid, devid)
 
 	domain := c.Request.Header.Get("HttpProxyRedirDomain")
+	if strings.ContainsAny(domain, "\r\n; ") {
+		log.Warn().Msgf("rejected invalid HttpProxyRedirDomain header: %s", domain)
+		domain = ""
+	}
 	if domain == "" {
 		domain = cfg.HttpProxyRedirDomain
 		if domain != "" {
@@ -422,7 +588,7 @@ func genDestAddrAndHost(addr string, https bool) ([]byte, string) {
 	host := addr
 
 	ips, ports, _ := net.SplitHostPort(addr)
-	if ports == "80" || ports == "443" {
+	if (ports == "80" && !https) || (ports == "443" && https) {
 		host = ips
 	}
 
@@ -456,7 +622,10 @@ func httpProxyVaildAddr(addr string, https bool) (net.IP, uint16, error) {
 		return nil, 0, errors.New("invalid IPv4 Addr")
 	}
 
-	port, _ := strconv.Atoi(ports)
+	port, err := strconv.Atoi(ports)
+	if err != nil || port < 1 || port > 65535 {
+		return nil, 0, errors.New("invalid port")
+	}
 
 	return ip, uint16(port), nil
 }

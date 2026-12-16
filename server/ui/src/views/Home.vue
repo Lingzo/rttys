@@ -13,12 +13,12 @@
       </el-space>
       <el-space>
         <LanguageSelect />
-        <span style="color: var(--rttys-text-secondary); font-size: 14px">
+        <span class="user-badge">
           <el-icon><UserIcon /></el-icon> {{ currentUser }}
           <el-tag v-if="currentRole === 'admin'" type="danger" size="small" style="margin-left: 4px">Admin</el-tag>
         </span>
         <el-divider direction="vertical" />
-        <span style="color: var(--rttys-accent); font-size: 24px">{{ $t('device-count', {count: devlists.length}) }}</span>
+        <span class="device-count">{{ $t('device-count', {count: devlists.length}) }}</span>
         <el-divider direction="vertical" />
         <el-button v-if="currentRole === 'admin'" type="warning" @click="goAdmin">{{ $t('User Management') }}</el-button>
         <el-button type="primary" @click="handleLogout">{{ $t('Sign out') }}</el-button>
@@ -34,27 +34,27 @@
               <el-button link @click="clearSelection">{{ t('devices.clearSelection') }}</el-button>
             </div>
             <el-table ref="deviceTable" :row-key="deviceKey" height="calc(100vh - 320px)" v-loading="loading" :data="pagedevlists" :empty-text="$t('No devices connected')" @selection-change='handleSelection'>
-              <el-table-column type="selection" reserve-selection width="40" />
-              <el-table-column prop="id" :label="$t('Device ID')" width="250" />
-              <el-table-column prop="group" :label="$t('Group')" width="130">
+              <el-table-column type="selection" reserve-selection width="44" />
+              <el-table-column prop="id" :label="$t('Device ID')" width="180" show-overflow-tooltip />
+              <el-table-column prop="group" :label="$t('Group')" width="130" show-overflow-tooltip>
                 <template #default="{ row }">{{ row.group || t('ungrouped') }}</template>
               </el-table-column>
-              <el-table-column :label="$t('Connected time')" width="150">
+              <el-table-column :label="$t('Connected time')" width="170">
                 <template #default="{ row }">
-                  <span>{{ formatTime(row.connected) }}</span>
+                  <span class="time-cell">{{ formatTime(row.connected) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column :label="$t('Uptime')" width="130">
+              <el-table-column :label="$t('Uptime')" width="170">
                 <template #default="{ row }">
-                  <span>{{ formatTime(row.uptime) }}</span>
+                  <span class="time-cell">{{ formatTime(row.uptime) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column prop="ipaddr" :label="$t('ipaddr')" width="140" />
-              <el-table-column prop="description" :label="$t('Description')" show-overflow-tooltip width="130" />
-              <el-table-column :label="$t('Note')" min-width="150">
+              <el-table-column prop="ipaddr" :label="$t('ipaddr')" width="145" show-overflow-tooltip />
+              <el-table-column prop="description" :label="$t('Description')" show-overflow-tooltip min-width="240" />
+              <el-table-column :label="$t('Note')" min-width="200">
                 <template #default="{ row }">
-                  <div class="note-cell" :title="$t('Edit Note')" @click="editNote(row)">
-                    <span v-if="row.note">{{ row.note }}</span>
+                  <div class="note-cell" :title="row.note || $t('Edit Note')" @click="editNote(row)">
+                    <span v-if="row.note" class="note-text">{{ row.note }}</span>
                     <span v-else class="note-placeholder">—</span>
                     <el-icon class="note-edit-icon"><EditIcon /></el-icon>
                   </div>
@@ -84,18 +84,18 @@
               </el-space>
             </template>
             <el-table height="calc(100vh - 340px)" :data="filteredHistoryList" :empty-text="$t('No device history')">
-              <el-table-column prop="devid" :label="$t('Device ID')" width="250" />
-              <el-table-column prop="group" :label="$t('Group')" width="120" />
-              <el-table-column prop="description" :label="$t('Description')" show-overflow-tooltip width="150" />
-              <el-table-column prop="note" :label="$t('Note')" show-overflow-tooltip min-width="150" />
-              <el-table-column :label="$t('Last Online')" width="180">
+              <el-table-column prop="devid" :label="$t('Device ID')" width="180" show-overflow-tooltip />
+              <el-table-column prop="group" :label="$t('Group')" width="130" show-overflow-tooltip />
+              <el-table-column prop="description" :label="$t('Description')" show-overflow-tooltip min-width="220" />
+              <el-table-column prop="note" :label="$t('Note')" show-overflow-tooltip min-width="180" />
+              <el-table-column :label="$t('Last Online')" width="190">
                 <template #default="{ row }">
-                  <span>{{ row.last_online }}</span>
+                  <span class="time-cell">{{ row.last_online }}</span>
                 </template>
               </el-table-column>
-              <el-table-column :label="$t('First Seen')" width="180">
+              <el-table-column :label="$t('First Seen')" width="190">
                 <template #default="{ row }">
-                  <span>{{ row.first_seen }}</span>
+                  <span class="time-cell">{{ row.first_seen }}</span>
                 </template>
               </el-table-column>
               <el-table-column v-if="currentRole === 'admin'" width="80">
@@ -405,6 +405,27 @@ onMounted(() => {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  height: auto;
+  min-height: 60px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.user-badge {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  color: var(--rttys-text-secondary);
+  font-size: 14px;
+}
+
+.device-count {
+  white-space: nowrap;
+  color: var(--rttys-accent);
+  font-size: 18px;
+  font-weight: 600;
 }
 
 .selection-bar {
@@ -422,11 +443,24 @@ onMounted(() => {
   margin-top: 8px;
 }
 
+.time-cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
 .note-cell {
   display: flex;
   align-items: center;
+  min-width: 0;
+  max-width: 100%;
   cursor: pointer;
   gap: 4px;
+}
+
+.note-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .note-cell:hover .note-edit-icon {
@@ -434,6 +468,7 @@ onMounted(() => {
 }
 
 .note-edit-icon {
+  flex-shrink: 0;
   opacity: 0;
   transition: opacity 0.2s;
   color: var(--rttys-accent, #5b8def);

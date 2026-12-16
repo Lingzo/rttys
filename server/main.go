@@ -112,6 +112,25 @@ func main() {
 				Name:  "cacert",
 				Usage: "CA certificate to verify devices (mTLS)",
 			},
+			&cli.BoolFlag{
+				Name:  "ssl-auto",
+				Value: true,
+				Usage: "automatically generate a 100-year self-signed TLS certificate for device port when sslcert/sslkey are not set",
+			},
+			&cli.BoolFlag{
+				Name:  "ssl-allow-plain",
+				Value: true,
+				Usage: "allow plaintext device connections on the same port when TLS is enabled (for seamless migration)",
+			},
+			&cli.StringFlag{
+				Name:  "ssl-hosts",
+				Usage: "comma-separated hostnames or IPs to include as SANs in the auto-generated device TLS certificate",
+			},
+			&cli.StringFlag{
+				Name:  "client-bin-dir",
+				Value: "clients",
+				Usage: "directory hosting rtty client binaries for /downloads/ and /install.sh",
+			},
 			&cli.StringFlag{
 				Name:  "db-path",
 				Value: "rttys.db",
@@ -163,10 +182,13 @@ func cmdAction(c context.Context, cmd *cli.Command) error {
 	}
 
 	cfg := Config{
-		AddrDev:   ":5912",
-		AddrUser:  ":5913",
-		LocalAuth: true,
-		DBPath:    "rttys.db",
+		AddrDev:       ":5912",
+		AddrUser:      ":5913",
+		LocalAuth:     true,
+		SSLAuto:       true,
+		SSLAllowPlain: true,
+		ClientBinDir:  "clients",
+		DBPath:        "rttys.db",
 	}
 
 	err := cfg.Parse(cmd)
@@ -188,6 +210,14 @@ func logPanic() {
 	if r := recover(); r != nil {
 		saveCrashLog(r, debug.Stack())
 		os.Exit(2)
+	}
+}
+
+// recoverPanic logs a panic in a per-connection goroutine without terminating
+// the entire server process.
+func recoverPanic() {
+	if r := recover(); r != nil {
+		saveCrashLog(r, debug.Stack())
 	}
 }
 

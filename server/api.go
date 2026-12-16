@@ -136,6 +136,9 @@ func (srv *RttyServer) ListenAPI() error {
 
 	r.POST("/signin", a.handleSignin)
 	r.GET("/alive", a.handleAlive)
+	r.GET("/ca.crt", a.handleDeviceCACert)
+	r.GET("/install.sh", a.handleInstallScript)
+	r.GET("/downloads/:filename", a.handleDownloadClient)
 
 	r.NoRoute(a.handleFile)
 
@@ -158,7 +161,10 @@ func (srv *RttyServer) ListenAPI() error {
 }
 
 func isLocalRequest(c *gin.Context) bool {
-	addr, _ := net.ResolveTCPAddr("tcp", c.Request.RemoteAddr)
+	addr, err := net.ResolveTCPAddr("tcp", c.Request.RemoteAddr)
+	if err != nil || addr == nil || addr.IP == nil {
+		return false
+	}
 	return addr.IP.IsLoopback()
 }
 
@@ -208,6 +214,10 @@ func (a *APIServer) auth(c *gin.Context) bool {
 // adminOnly wraps a handler to require admin role.
 func (a *APIServer) adminOnly(handler gin.HandlerFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if !a.srv.cfg.LocalAuth && isLocalRequest(c) {
+			handler(c)
+			return
+		}
 		role, _ := c.Get("role")
 		if role != "admin" {
 			c.AbortWithStatus(http.StatusForbidden)
@@ -324,9 +334,26 @@ func (a *APIServer) handleConnect(c *gin.Context) {
 }
 
 func (a *APIServer) handleCounts(c *gin.Context) {
+	var allowed map[string]bool
+	session := getSessionInfo(c)
+	if session != nil && session.Role != "admin" && a.srv.db != nil {
+		allowedGroups, err := a.srv.db.GetAllowedGroups(session.UserID, session.Role)
+		if err != nil {
+			c.AbortWithStatus(http.StatusInternalServerError)
+			return
+		}
+		allowed = make(map[string]bool, len(allowedGroups))
+		for _, g := range allowedGroups {
+			allowed[g] = true
+		}
+	}
+
 	count := 0
 
 	a.srv.groups.Range(func(key, value any) bool {
+		if allowed != nil && !allowed[key.(string)] {
+			return true
+		}
 		count += int(value.(*DeviceGroup).count.Load())
 		return true
 	})
@@ -410,9 +437,10 @@ func (a *APIServer) handleDevs(c *gin.Context) {
 			ID:        dev.id,
 			Desc:      dev.desc,
 			Connected: uint32(time.Now().Unix() - dev.timestamp),
-			Uptime:    dev.uptime,
+			Uptime:    dev.uptime.Load(),
 			Proto:     dev.proto,
 			IPaddr:    dev.conn.RemoteAddr().(*net.TCPAddr).IP.String(),
+			TLS:       dev.tls,
 		}
 
 		if notes != nil {
@@ -437,9 +465,10 @@ func (a *APIServer) handleDev(c *gin.Context) {
 			ID:        dev.id,
 			Desc:      dev.desc,
 			Connected: uint32(time.Now().Unix() - dev.timestamp),
-			Uptime:    dev.uptime,
+			Uptime:    dev.uptime.Load(),
 			Proto:     dev.proto,
 			IPaddr:    dev.conn.RemoteAddr().(*net.TCPAddr).IP.String(),
+			TLS:       dev.tls,
 		}
 		if a.srv.db != nil {
 			info.Note = a.srv.db.GetDeviceNote(dev.group, dev.id)
@@ -530,6 +559,9 @@ func (a *APIServer) handleWeb2(c *gin.Context) {
 }
 
 func (a *APIServer) handleSignout(c *gin.Context) {
+	a.accessMu.Lock()
+	defer a.accessMu.Unlock()
+
 	sid, err := c.Cookie("sid")
 	if err != nil || !a.sessions.Exists(sid) {
 		return
@@ -552,8 +584,6 @@ func (a *APIServer) handleSignout(c *gin.Context) {
 }
 
 func (a *APIServer) handleSignin(c *gin.Context) {
-	a.accessMu.Lock()
-	defer a.accessMu.Unlock()
 	type credentials struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
@@ -580,6 +610,8 @@ func (a *APIServer) handleSignin(c *gin.Context) {
 		}
 	}
 
+	// Verify password outside accessMu so slow bcrypt hashing cannot block
+	// authenticated API requests or HTTP proxy traffic.
 	user, err := a.srv.db.AuthenticateUser(creds.Username, creds.Password)
 	if err != nil {
 		log.Error().Err(err).Msg("authenticate user failed")
@@ -588,27 +620,45 @@ func (a *APIServer) handleSignin(c *gin.Context) {
 	}
 
 	if user != nil {
+		a.accessMu.Lock()
+		// Re-check user state under accessMu in case an admin disabled, deleted,
+		// or modified the user while bcrypt was running.
+		current, err := a.srv.db.GetUser(user.ID)
+		if err != nil {
+			a.accessMu.Unlock()
+			log.Error().Err(err).Msg("re-check user failed")
+			c.Status(http.StatusInternalServerError)
+			return
+		}
+		if current == nil || !current.Enabled || current.Username != user.Username {
+			a.accessMu.Unlock()
+			c.Status(http.StatusUnauthorized)
+			return
+		}
+
 		a.loginAttempts.Del(ip)
 
 		sid := utils.GenUniqueID()
 		if a.access == nil {
 			a.access = make(map[int64]userAccess)
 		}
-		access, ok := a.access[user.ID]
+		access, ok := a.access[current.ID]
 		if !ok {
 			access.ctx, access.cancel = context.WithCancel(context.Background())
-			a.access[user.ID] = access
+			a.access[current.ID] = access
 		}
 		ctx, cancel := context.WithCancel(access.ctx)
 		info := &SessionInfo{
 			ctx:      ctx,
 			cancel:   cancel,
-			UserID:   user.ID,
-			Username: user.Username,
-			Role:     user.Role,
+			UserID:   current.ID,
+			Username: current.Username,
+			Role:     current.Role,
 		}
 
 		a.sessions.Set(sid, info, cache.WithEx(httpSessionExpire))
+		a.accessMu.Unlock()
+
 		http.SetCookie(c.Writer, &http.Cookie{
 			Name:     "sid",
 			Value:    sid,
@@ -618,12 +668,12 @@ func (a *APIServer) handleSignin(c *gin.Context) {
 		})
 
 		if a.srv.db != nil {
-			a.srv.db.AddAuditLog(user.Username, "login", "", c.ClientIP(), "")
+			a.srv.db.AddAuditLog(current.Username, "login", "", c.ClientIP(), "")
 		}
 
 		c.JSON(http.StatusOK, gin.H{
-			"username": user.Username,
-			"role":     user.Role,
+			"username": current.Username,
+			"role":     current.Role,
 		})
 		return
 	}
@@ -772,11 +822,13 @@ func (a *APIServer) handleDeleteDeviceHistory(c *gin.Context) {
 		return
 	}
 
-	// Only admin can delete history
-	role, _ := c.Get("role")
-	if role != "admin" {
-		c.Status(http.StatusForbidden)
-		return
+	// Only admin (or local-auth=false loopback) can delete history
+	if a.srv.cfg.LocalAuth || !isLocalRequest(c) {
+		role, _ := c.Get("role")
+		if role != "admin" {
+			c.Status(http.StatusForbidden)
+			return
+		}
 	}
 
 	devid := c.Param("devid")
@@ -1123,6 +1175,9 @@ func (a *APIServer) handleRestore(c *gin.Context) {
 		c.Status(http.StatusServiceUnavailable)
 		return
 	}
+
+	const maxBackupSize = 32 * 1024 * 1024
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBackupSize)
 
 	var (
 		data    BackupData

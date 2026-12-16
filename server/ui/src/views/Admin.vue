@@ -72,8 +72,9 @@
                 </template>
               </el-table-column>
               <el-table-column prop="token" :label="$t('Token')" />
-              <el-table-column :label="$t('Actions')" width="200" fixed="right">
+              <el-table-column :label="$t('Actions')" width="300" fixed="right">
                 <template #default="{ row }">
+                  <el-button type="success" size="small" @click="copyInstallCmd(row)">{{ $t('Copy Install Cmd') }}</el-button>
                   <el-button type="primary" size="small" @click="editToken(row)">{{ $t('Edit') }}</el-button>
                   <el-popconfirm :title="$t('Confirm delete?')" @confirm="deleteToken(row.group)">
                     <template #reference>
@@ -145,10 +146,12 @@ import { ref, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import useClipboard from 'vue-clipboard3'
 import axios from 'axios'
 
 const { t } = useI18n()
 const router = useRouter()
+const { toClipboard } = useClipboard()
 
 const activeTab = ref('users')
 const users = ref([])
@@ -239,7 +242,7 @@ const handleRestoreFileSelect = (event) => {
     restoreLoading.value = true
     const formData = new FormData()
     formData.append('file', file)
-    
+
     axios.post('/restore', formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     }).then(res => {
@@ -290,6 +293,22 @@ const showTokenDialog = () => {
   tokenDialog.visible = true
 }
 
+const shellQuote = (value) => `'${String(value).replace(/'/g, '\'\\\'\'')}'`
+
+const copyInstallCmd = (row) => {
+  const origin = window.location.origin
+  const args = []
+  if (row.group) args.push(`-g ${shellQuote(row.group)}`)
+  if (row.token) args.push(`-t ${shellQuote(row.token)}`)
+  const suffix = args.length ? ` -s -- ${args.join(' ')}` : ''
+  const cmd = `curl -fsSL ${shellQuote(`${origin}/install.sh`)} | sudo sh${suffix}`
+  toClipboard(cmd).then(() => {
+    ElMessage.success(t('Install command copied'))
+  }).catch(() => {
+    ElMessage.error(t('Copy failed'))
+  })
+}
+
 const editToken = (row) => {
   tokenDialog.isEdit = true
   tokenDialog.form = { group: row.group, token: row.token }
@@ -298,10 +317,10 @@ const editToken = (row) => {
 
 const submitToken = () => {
   if (!tokenDialog.form.token) return
-  
+
   tokenDialog.loading = true
   const groupPath = tokenDialog.form.group ? `/${tokenDialog.form.group}` : ''
-  
+
   axios.put(`/group-tokens${groupPath}`, { token: tokenDialog.form.token }).then(() => {
     ElMessage.success(t('Token saved'))
     tokenDialog.visible = false

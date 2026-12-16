@@ -29,9 +29,13 @@ type Config struct {
 
 	PprofAddr string
 
-	SslCert string
-	SslKey  string
-	CaCert  string
+	SslCert       string
+	SslKey        string
+	CaCert        string
+	SSLAuto       bool
+	SSLAllowPlain bool
+	SSLHosts      string
+	ClientBinDir  string
 
 	DBPath string
 }
@@ -66,9 +70,13 @@ func (cfg *Config) Parse(c *cli.Command) error {
 
 		"pprof": &cfg.PprofAddr,
 
-		"sslcert": &cfg.SslCert,
-		"sslkey":  &cfg.SslKey,
-		"cacert":  &cfg.CaCert,
+		"sslcert":         &cfg.SslCert,
+		"sslkey":          &cfg.SslKey,
+		"cacert":          &cfg.CaCert,
+		"ssl-auto":        &cfg.SSLAuto,
+		"ssl-allow-plain": &cfg.SSLAllowPlain,
+		"ssl-hosts":       &cfg.SSLHosts,
+		"client-bin-dir":  &cfg.ClientBinDir,
 
 		"db-path": &cfg.DBPath,
 	}

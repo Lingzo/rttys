@@ -219,5 +219,7 @@
   "No tokens configured": "No tokens configured",
   "Users": "Users",
   "audit.cmd": "Command",
-  "View Output": "View Output"
+  "View Output": "View Output",
+  "Copy Install Cmd": "Install Cmd",
+  "Install command copied": "Install command copied"
 }

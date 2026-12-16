@@ -103,9 +103,8 @@ func main() {
 				Usage:   "Allow insecure server connections when using SSL",
 			},
 			&cli.StringFlag{
-				Name:    "cert",
-				Aliases: []string{"c"},
-				Usage:   "Certificate file to use",
+				Name:  "cert",
+				Usage: "Certificate file to use",
 			},
 			&cli.StringFlag{
 				Name:    "key",

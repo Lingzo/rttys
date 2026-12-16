@@ -8,15 +8,13 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -35,6 +33,7 @@ type DeviceInfo struct {
 	Proto     uint8  `json:"proto"`
 	IPaddr    string `json:"ipaddr"`
 	Note      string `json:"note"`
+	TLS       bool   `json:"tls"`
 }
 
 type Device struct {
@@ -43,9 +42,10 @@ type Device struct {
 	proto     uint8
 	desc      string
 	timestamp int64
-	uptime    uint32
+	uptime    atomic.Uint32
 	token     string
 	heartbeat time.Duration
+	tls       bool
 
 	users    sync.Map
 	pending  sync.Map
@@ -103,33 +103,14 @@ func (srv *RttyServer) ListenDevices() {
 	}
 	defer ln.Close()
 
-	if cfg.SslCert != "" && cfg.SslKey != "" {
-		cert, err := tls.LoadX509KeyPair(cfg.SslCert, cfg.SslKey)
-		if err != nil {
-			srv.reportServiceError(err)
-			return
-		}
+	tlsCfg, err := srv.setupDeviceTLS()
+	if err != nil {
+		srv.reportServiceError(err)
+		return
+	}
 
-		config := &tls.Config{
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS12,
-		}
-
-		if cfg.CaCert != "" {
-			caCert, err := os.ReadFile(cfg.CaCert)
-			if err != nil {
-				srv.reportServiceError(err)
-				return
-			}
-			caCertPool := x509.NewCertPool()
-			caCertPool.AppendCertsFromPEM(caCert)
-			config.ClientCAs = caCertPool
-			config.ClientAuth = tls.RequireAndVerifyClientCert
-		}
-
-		ln = tls.NewListener(ln, config)
-
-		log.Info().Msgf("Listen devices on: %s SSL on", ln.Addr().(*net.TCPAddr))
+	if tlsCfg != nil {
+		log.Info().Msgf("Listen devices on: %s SSL on (allow-plain: %v)", ln.Addr().(*net.TCPAddr), cfg.SSLAllowPlain)
 	} else {
 		log.Info().Msgf("Listen devices on: %s SSL off", ln.Addr().(*net.TCPAddr))
 	}
@@ -154,12 +135,23 @@ func (srv *RttyServer) ListenDevices() {
 }
 
 func handleDeviceConnection(srv *RttyServer, conn net.Conn) {
-	defer logPanic()
+	defer recoverPanic()
+
+	wrapped, isTLS, err := wrapDeviceConn(conn, srv.getDeviceTLSConfig(), srv.cfg.SSLAllowPlain)
+	if err != nil {
+		if !srv.isStopping() {
+			log.Error().Err(err).Msgf("device '%s' transport setup fail", conn.RemoteAddr())
+		}
+		conn.Close()
+		return
+	}
+	conn = wrapped
 
 	dev := &Device{
 		conn:      conn,
 		heartbeat: DefaultHeartbeat,
 		timestamp: time.Now().Unix(),
+		tls:       isTLS,
 
 		msg: proto.NewMsgReaderWriter(proto.RoleRttys, conn),
 	}
@@ -202,8 +194,8 @@ func handleDeviceConnection(srv *RttyServer, conn net.Conn) {
 		return
 	}
 
-	log.Info().Msgf("device '%s' registered, group '%s' proto %d, heartbeat %v",
-		dev.id, dev.group, dev.proto, dev.heartbeat)
+	log.Info().Msgf("device '%s' registered, group '%s' proto %d, heartbeat %v, tls %v",
+		dev.id, dev.group, dev.proto, dev.heartbeat, dev.tls)
 
 	for {
 		conn.SetReadDeadline(time.Now().Add(dev.heartbeat * 3 / 2))
@@ -242,20 +234,27 @@ func (dev *Device) WriteMsg(typ byte, data ...any) error {
 
 func (dev *Device) Close(srv *RttyServer) {
 	dev.close.Do(func() {
-		log.Info().Msgf("device '%s' disconnected", dev.id)
+		removed := srv.DelDevice(dev)
+		if removed {
+			log.Info().Msgf("device '%s' disconnected", dev.id)
 
-		// Record device offline time in history
-		if srv.db != nil {
-			srv.db.RecordDeviceOffline(dev.group, dev.id)
+			// Record device offline time in history only for a registered device
+			// so rejected or ID-conflicting connections never overwrite an online device.
+			if srv.db != nil {
+				srv.db.RecordDeviceOffline(dev.group, dev.id)
+			}
 		}
 
-		srv.DelDevice(dev)
 		dev.cancel()
 		dev.conn.Close()
 	})
 }
 
 func (dev *Device) ParseRegister(b []byte) error {
+	if len(b) < 1 {
+		return fmt.Errorf("empty register payload")
+	}
+
 	dev.proto = b[0]
 
 	if dev.proto > 4 {
@@ -267,6 +266,9 @@ func (dev *Device) ParseRegister(b []byte) error {
 		for typ, val := range attrs {
 			switch typ {
 			case proto.MsgRegAttrHeartbeat:
+				if len(val) != 1 || val[0] == 0 {
+					return fmt.Errorf("invalid heartbeat attribute")
+				}
 				dev.heartbeat = time.Duration(val[0]) * time.Second
 			case proto.MsgRegAttrDevid:
 				dev.id = string(val)
@@ -316,12 +318,17 @@ func (dev *Device) Register(srv *RttyServer) byte {
 
 	if dev.proto < RttyProtoRequired {
 		log.Error().Msgf("minimum proto required %d, found %d for device '%s'", RttyProtoRequired, dev.proto, dev.id)
-		return devRegErrHookFailed
+		return devRegErrUnsupportedProto
 	}
 
 	expectedToken := ""
 	if srv.db != nil {
-		expectedToken = srv.db.GetGroupToken(dev.group)
+		var err error
+		expectedToken, err = srv.db.GetGroupToken(dev.group)
+		if err != nil {
+			log.Error().Err(err).Msgf("get group token failed for device '%s'", dev.id)
+			return devRegErrInvalidToken
+		}
 	}
 
 	if expectedToken != "" {
@@ -390,14 +397,17 @@ func parseHeartbeat(dev *Device, data []byte) bool {
 		for typ, val := range attrs {
 			switch typ {
 			case proto.MsgHeartbeatAttrUptime:
-				dev.uptime = binary.BigEndian.Uint32(val)
+				if len(val) < 4 {
+					return false
+				}
+				dev.uptime.Store(binary.BigEndian.Uint32(val))
 			}
 		}
 	} else {
 		if len(data) < 4 {
 			return false
 		}
-		dev.uptime = binary.BigEndian.Uint32(data[:4])
+		dev.uptime.Store(binary.BigEndian.Uint32(data[:4]))
 	}
 
 	return true

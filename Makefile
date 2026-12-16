@@ -47,6 +47,8 @@ server: ui | $(DIST_DIR)
 
 client: | $(DIST_DIR)
 	cd $(CLIENT_DIR) && GOOS=$(GOOS) GOARCH=$(GOARCH) CGO_ENABLED=$(CGO_ENABLED) go build -ldflags="$(CLIENT_LDFLAGS)" -o ../$(CLIENT_BIN) .
+	mkdir -p $(DIST_DIR)/clients
+	cp $(CLIENT_BIN) $(DIST_DIR)/clients/rtty-$(GOOS)-$(GOARCH)$(EXT)
 	cp $(CLIENT_DIR)/rtty.conf $(DIST_DIR)/
 
 server-linux-amd64:

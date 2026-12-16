@@ -61,6 +61,53 @@ Configure a non-default administrator password before exposing the web listener.
 Review `local-auth`: when disabled, loopback requests bypass authentication,
 including requests arriving through a local reverse proxy.
 
+## Login and proxy lifetime
+
+An open management tab checks `/alive` every minute to renew the 30-minute
+login idle timeout, including in the background. It also checks when the tab
+becomes visible, gains focus, or reconnects to the network. Expired sessions
+return to the login page automatically. Browser sleep or background-tab freezing
+can still interrupt keepalive; closing all management tabs stops those checks.
+
+Authenticated HTTP proxies follow the associated login lifetime instead of
+expiring independently after 15 minutes. Traffic in either direction also renews
+the login. Once management keepalive and proxy traffic stop, the login can expire
+normally. Logout and permission revocation still cancel associated proxies.
+Loopback proxies created with `local-auth: false` retain a separate 15-minute
+idle timeout because they have no login session. Same-origin `Host`, `Origin`,
+and `Referer` headers are rewritten to the target device address for each plain
+HTTP request (while preserving WebSocket upgrades). Use a fixed
+`addr-http-proxy` (for example `:5914`) when configuring firewalls or reverse
+proxies. This does not change the device client's 30-second idle timeout for
+individual HTTP tunnel connections or add support for multiple proxies in the
+same browser cookie scope.
+
+## Device TLS and one-click client install
+
+When `sslcert` and `sslkey` are omitted and `ssl-auto` is enabled (default),
+the server automatically generates and persists a 100-year self-signed ECDSA
+certificate (`rttys-auto.crt` / `rttys-auto.key`) next to `db-path`. Add public
+IPs or hostnames to `ssl-hosts` (comma-separated) so the certificate SANs cover
+external addresses.
+
+With `ssl-allow-plain: true` (default), the device port (`:5912`) accepts both
+TLS (`0x16`) and legacy plaintext (`0x00`) connections on the same port for
+zero-downtime migration. Set `ssl-allow-plain: false` after all devices have
+switched to TLS.
+
+Place prebuilt client binaries (such as `rtty-linux-amd64` and
+`rtty-linux-arm64`) in `client-bin-dir` (default `clients/`, populated
+automatically under `dist/clients/` by `make client`). The server exposes:
+
+- `GET /ca.crt`: public TLS certificate for device verification (never exposes private keys).
+- `GET /downloads/rtty-<os>-<arch>`: client binary download endpoint.
+- `GET /install.sh`: one-click Linux installer that downloads `rtty` and `/ca.crt`
+  from the same server, writes `/etc/rtty/rtty.conf` with `ssl: true`, and
+  configures a `systemd` service.
+
+Administrators can copy ready-to-run install commands (pre-filled with server
+URL, group, and token) directly from **User Management → Group Tokens**.
+
 ## Shutdown and web language
 
 Ctrl+C (SIGINT) and SIGTERM stop the server through its cleanup path: stop

@@ -8,6 +8,8 @@ package main
 import (
 	"context"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -46,13 +48,29 @@ const (
 	LoginErrorTimeout = 4002
 )
 
-var upgrader = websocket.Upgrader{
-	CheckOrigin: func(r *http.Request) bool { return true },
+func newWSUpgrader(allowOrigins bool) websocket.Upgrader {
+	return websocket.Upgrader{
+		CheckOrigin: func(r *http.Request) bool {
+			if allowOrigins {
+				return true
+			}
+			origin := r.Header.Get("Origin")
+			if origin == "" {
+				return true
+			}
+			u, err := url.Parse(origin)
+			if err != nil {
+				return false
+			}
+			return strings.EqualFold(u.Host, r.Host)
+		},
+	}
 }
 
 func handleUserConnection(srv *RttyServer, c *gin.Context) {
-	defer logPanic()
+	defer recoverPanic()
 
+	upgrader := newWSUpgrader(srv.cfg.AllowOrigins)
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		log.Error().Err(err).Msg("upgrade to websocket failed")

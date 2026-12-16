@@ -219,5 +219,7 @@
   "No tokens configured": "未配置令牌",
   "Users": "用户",
   "audit.cmd": "执行命令",
-  "View Output": "查看输出"
+  "View Output": "查看输出",
+  "Copy Install Cmd": "复制安装命令",
+  "Install command copied": "已复制安装命令"
 }
