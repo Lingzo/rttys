@@ -1,0 +1,21 @@
+server/http.go
+  s_2c0eb9d1bd5728::t_da54a8c9ad7b90 187,233-234,239-242,264-265,267-270,272-285,289-290,316-361,365-404,591
+server/security_fixes_test.go
+  s_2c0eb9d1bd5728::t_45511c1a813cbf 169,171-174,188-189,191-255
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "210f3230a3d94514030e41d179df5bc5046eb3fe",
+  "prompts": {},
+  "sessions": {
+    "s_2c0eb9d1bd5728": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a273a1-4989-749f-9f98-283da64c1060",
+        "model": "gemini-4-neon"
+      },
+      "human_author": "Albert Lv <altair.albert@gmail.com>"
+    }
+  }
+}
