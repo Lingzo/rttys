@@ -1,0 +1,43 @@
+server/main.go
+  s_2c0eb9d1bd5728::t_7445916bcd6f81 130-133,190
+  s_2c0eb9d1bd5728::t_df4078ceec9988 129
+server/tls.go
+  s_2c0eb9d1bd5728::t_f3e5e3cc8a8e95 346,351,357
+  s_2c0eb9d1bd5728::t_8f1989f151a69a 328-345,347-350,352-356,358-363,454-461,464-472
+server/ui/src/views/Admin.vue
+  s_2c0eb9d1bd5728::t_e5ecf7a8cb14eb 75,77,149,154,296-309
+  s_2c0eb9d1bd5728::t_0dcda94be80323 245,320,323
+  s_2c0eb9d1bd5728::t_230c507d8cb09e 310-311
+server/ui/src/i18n/zh-CN.json
+  s_2c0eb9d1bd5728::t_88fc78a96086fc 222-224
+server/ui/src/i18n/en.json
+  s_2c0eb9d1bd5728::t_0a5820247b3cfb 222-224
+server/rttys.conf
+  s_2c0eb9d1bd5728::t_3916b8e63252ce 72-75
+server/config.go
+  s_2c0eb9d1bd5728::t_992cef54e67d07 38,79
+server/tls_test.go
+  s_2c0eb9d1bd5728::t_b0530876a15ae8 291,297-326,328
+  s_2c0eb9d1bd5728::t_398e7618c09993 327
+  s_2c0eb9d1bd5728::t_cae832b4b5e558 329
+server/api.go
+  s_2c0eb9d1bd5728::t_2a5700056eaeb7 141
+Makefile
+  s_2c0eb9d1bd5728::t_251f79972e1e55 50-51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4a66101d3eb57ceb5286431f32b825269af6a107",
+  "prompts": {},
+  "sessions": {
+    "s_2c0eb9d1bd5728": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a273a1-4989-749f-9f98-283da64c1060",
+        "model": "gemini-4-neon"
+      },
+      "human_author": "Albert Lv <altair.albert@gmail.com>"
+    }
+  }
+}
