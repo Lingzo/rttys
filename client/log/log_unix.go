@@ -51,7 +51,8 @@ func newSyslogHook(debug bool) zerolog.Hook {
 	}
 	sysLog, err := syslog.New(priority, "rtty")
 	if err != nil {
-		log.Fatal().Msg(err.Error())
+		log.Warn().Err(err).Msg("syslog unavailable; continuing without syslog")
+		return nil
 	}
 	return &syslogHook{sysLog}
 }
