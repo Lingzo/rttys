@@ -1,0 +1,32 @@
+server/ui/src/i18n/zh-CN.json
+  s_2c0eb9d1bd5728::t_8ae07a523075c9 239
+client/file_security_unix_test.go
+  s_2c0eb9d1bd5728::t_26919e16e1ff7e 114-207
+server/security_fixes_test.go
+  s_2c0eb9d1bd5728::t_692d987c9877f1 16,342-380
+  s_2c0eb9d1bd5728::t_572be1818ee246 381
+client/file_unix.go
+  s_2c0eb9d1bd5728::t_741246ce4daa43 78,85,91-93,95-97,123-133,293,330-335,341-344
+server/ui/src/components/RttyTerm.vue
+  s_2c0eb9d1bd5728::t_40e9a385f98287 290-293,731-736,751-753
+server/device.go
+  s_2c0eb9d1bd5728::t_dd9bdfbf231c9b 506
+server/ui/src/i18n/en.json
+  s_2c0eb9d1bd5728::t_c52f433dcee595 239
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "44352cda666396bdc4243b419d65f770dd80ae93",
+  "prompts": {},
+  "sessions": {
+    "s_2c0eb9d1bd5728": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a273a1-4989-749f-9f98-283da64c1060",
+        "model": "gemini-4-neon"
+      },
+      "human_author": "Albert Lv <altair.albert@gmail.com>"
+    }
+  }
+}
