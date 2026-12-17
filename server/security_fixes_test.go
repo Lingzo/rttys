@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/gorilla/websocket"
 	"github.com/valyala/bytebufferpool"
 	"github.com/zhaojh329/rttys/v5/proto"
 )
@@ -336,5 +337,45 @@ func TestHandleCountsRespectsUserAllowedGroups(t *testing.T) {
 
 	if w.Code != http.StatusOK || strings.TrimSpace(w.Body.String()) != `{"count":1}` {
 		t.Fatalf("expected count=1 for bob, got status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestHandleFileAbortSendsJSONTextMessage(t *testing.T) {
+	up := newWSUpgrader(true)
+	srvConnCh := make(chan *websocket.Conn, 1)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		srvConnCh <- c
+	}))
+	defer ts.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(ts.URL, "http")
+	clientConn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clientConn.Close()
+
+	srvConn := <-srvConnCh
+	defer srvConn.Close()
+
+	sid := "0123456789abcdef0123456789abcdef"
+	dev := &Device{id: "dev-file"}
+	dev.users.Store(sid, &User{conn: srvConn, sid: sid, dev: dev})
+
+	payload := append([]byte(sid), proto.MsgTypeFileAbort)
+	if err := handleFileMsg(dev, payload); err != nil {
+		t.Fatal(err)
+	}
+
+	msgType, msg, err := clientConn.ReadMessage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msgType != websocket.TextMessage || string(msg) != `{"type":"fileAbort"}` {
+		t.Fatalf("expected text fileAbort JSON, got type=%d body=%q", msgType, string(msg))
 	}
 }

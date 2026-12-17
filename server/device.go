@@ -503,7 +503,7 @@ func handleFileMsg(dev *Device, data []byte) error {
 			user.WriteMsg(websocket.TextMessage, []byte(`{"type":"fileAck"}`))
 
 		case proto.MsgTypeFileAbort:
-			user.WriteMsg(websocket.BinaryMessage, []byte{1})
+			user.WriteMsg(websocket.TextMessage, []byte(`{"type":"fileAbort"}`))
 		}
 	}
 

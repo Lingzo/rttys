@@ -75,18 +75,26 @@ func handleFileMsg(cli *RttyClient, data []byte) error {
 			if s.fc.file != nil {
 				if uint32(len(data)) > s.fc.remainSize {
 					log.Error().Msgf("file data exceeds remaining size: got %d, remain %d", len(data), s.fc.remainSize)
+					cli.SendFileMsg(s.sid, proto.MsgTypeFileAbort, nil)
 					s.fc.sendControlMsg(MsgTypeFileCtlErr, nil)
 					s.fc.reset()
 					return nil
 				}
 				if _, err := s.fc.file.Write(data); err != nil {
 					log.Error().Err(err).Msg("failed to write downloaded file")
+					cli.SendFileMsg(s.sid, proto.MsgTypeFileAbort, nil)
 					s.fc.sendControlMsg(MsgTypeFileCtlErr, nil)
 					s.fc.reset()
 					return nil
 				}
 				s.fc.remainSize -= uint32(len(data))
+				if s.fc.remainSize == 0 {
+					s.fc.downloading = false
+				}
 				if s.fc.notifyProgress() != nil {
+					if s.fc.remainSize > 0 {
+						cli.SendFileMsg(s.sid, proto.MsgTypeFileAbort, nil)
+					}
 					s.fc.reset()
 				} else {
 					if s.fc.remainSize == 0 {
@@ -112,16 +120,17 @@ func handleFileMsg(cli *RttyClient, data []byte) error {
 }
 
 type RttyFileContext struct {
-	ses        *TermSession
-	file       *os.File
-	fifo       *os.File
-	busy       bool
-	uid        uint32
-	gid        uint32
-	totalSize  uint32
-	remainSize uint32
-	savepath   string
-	buf        [1024 * 63]byte
+	ses         *TermSession
+	file        *os.File
+	fifo        *os.File
+	busy        bool
+	downloading bool
+	uid         uint32
+	gid         uint32
+	totalSize   uint32
+	remainSize  uint32
+	savepath    string
+	buf         [1024 * 63]byte
 }
 
 func (ctx *RttyFileContext) detect(data []byte) bool {
@@ -281,6 +290,7 @@ func (ctx *RttyFileContext) startDownload(data []byte) {
 		fd.Close()
 	} else {
 		ctx.file = fd
+		ctx.downloading = true
 	}
 
 	data = []byte{0, 0, 0, 0}
@@ -317,11 +327,21 @@ func (ctx *RttyFileContext) reset() {
 		ctx.file = nil
 	}
 
+	// Remove incomplete partially-written file when a receive transfer is
+	// aborted or interrupted so the user can retry uploading the same filename.
+	if ctx.downloading && ctx.remainSize > 0 && ctx.savepath != "" {
+		os.Remove(ctx.savepath)
+	}
+
 	if ctx.fifo != nil {
 		ctx.fifo.Close()
 		ctx.fifo = nil
 	}
 
+	ctx.downloading = false
+	ctx.savepath = ""
+	ctx.totalSize = 0
+	ctx.remainSize = 0
 	ctx.busy = false
 }
 

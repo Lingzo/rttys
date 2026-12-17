@@ -287,6 +287,10 @@ const showKeyboard = ref(false)
 const isConnected = ref(false)
 
 const resetTransferState = () => {
+  if (fileCtx.fr.readyState === FileReader.LOADING) {
+    fileCtx.fr.abort()
+  }
+  fileCtx.fr.onload = null
   transferState.active = false
   transferState.name = ''
   transferState.total = 0
@@ -724,6 +728,12 @@ const connectSocket = () => {
         if (transferState.active && fileCtx.file && fileCtx.offset < fileCtx.file.size) {
           readFileBlob(fileCtx.fr, fileCtx.file, fileCtx.offset, ReadFileBlkSize)
         }
+      } else if (msg.type === 'fileAbort') {
+        if (transferState.active) {
+          resetTransferState()
+          ElMessage.warning(t('File transfer aborted'))
+          focusTerm()
+        }
       }
     } else {
       const bytes = new Uint8Array(ev.data)
@@ -738,6 +748,9 @@ const connectSocket = () => {
           unack = 0
         }
       } else {
+        if (!transferState.active || transferState.mode !== 'download') {
+          return
+        }
         if (bytes.length === 1) {
           const blob = new Blob(fileCtx.chunks)
           const url = URL.createObjectURL(blob)

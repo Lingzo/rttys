@@ -236,6 +236,7 @@
   "File path": "文件路径",
   "Enter file path on device (e.g. /tmp/app.log)": "请输入设备上的文件路径（例如 /tmp/app.log）",
   "File transfer cancelled": "文件传输已取消",
+  "File transfer aborted": "文件传输已中断",
   "File uploaded": "文件上传完成",
   "File downloaded": "文件下载完成",
   "The file you will upload is too large(> 2 GB)": "上传的文件过大（不能超过 2 GB）"
