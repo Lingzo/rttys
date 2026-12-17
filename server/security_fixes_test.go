@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -377,5 +378,35 @@ func TestHandleFileAbortSendsJSONTextMessage(t *testing.T) {
 	}
 	if msgType != websocket.TextMessage || string(msg) != `{"type":"fileAbort"}` {
 		t.Fatalf("expected text fileAbort JSON, got type=%d body=%q", msgType, string(msg))
+	}
+}
+
+func TestBatchGetDeviceNotesChunkedAndGroupScoped(t *testing.T) {
+	db, err := InitDB(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	// Insert 620 notes in group "g1" (exceeds single 500-item chunk) and 1 colliding ID in "g2".
+	const total = 620
+	devids := make([]string, 0, total)
+	for i := 0; i < total; i++ {
+		id := fmt.Sprintf("dev-%04d", i)
+		devids = append(devids, id)
+		if err := db.SetDeviceNote("g1", id, fmt.Sprintf("note-%04d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.SetDeviceNote("g2", "dev-0000", "other-group-note"); err != nil {
+		t.Fatal(err)
+	}
+
+	notes := db.GetDeviceNotes("g1", devids)
+	if len(notes) != total {
+		t.Fatalf("expected %d notes, got %d", total, len(notes))
+	}
+	if notes["dev-0000"] != "note-0000" || notes["dev-0619"] != "note-0619" {
+		t.Fatalf("unexpected note values: first=%q last=%q", notes["dev-0000"], notes["dev-0619"])
 	}
 }

@@ -5,6 +5,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -71,7 +72,7 @@ type BackupData struct {
 }
 
 func InitDB(dbPath string) (*Database, error) {
-	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(wal)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
+	db, err := sql.Open("sqlite", dbPath+"?_pragma=journal_mode(wal)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, fmt.Errorf("open database: %w", err)
 	}
@@ -157,7 +158,14 @@ func (d *Database) migrate() error {
 	if err != nil {
 		return err
 	}
-	return d.migrateDeviceIdentity()
+	if err := d.migrateDeviceIdentity(); err != nil {
+		return err
+	}
+	_, err = d.db.Exec(`
+		CREATE INDEX IF NOT EXISTS idx_device_history_last_online ON device_history(last_online DESC);
+		CREATE INDEX IF NOT EXISTS idx_device_history_group_last_online ON device_history(group_name, last_online DESC);
+	`)
+	return err
 }
 
 // --- User management ---
@@ -233,8 +241,32 @@ func (d *Database) AuthenticateUser(username, password string) (*DBUser, error) 
 	return user, nil
 }
 
+func (d *Database) getAllUserGroups() (map[int64][]string, error) {
+	rows, err := d.db.Query("SELECT user_id, group_name FROM user_groups ORDER BY user_id, group_name")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	grouped := make(map[int64][]string)
+	for rows.Next() {
+		var uid int64
+		var g string
+		if err := rows.Scan(&uid, &g); err != nil {
+			return nil, err
+		}
+		grouped[uid] = append(grouped[uid], g)
+	}
+	return grouped, rows.Err()
+}
+
 // GetUsers returns all users with their assigned groups.
 func (d *Database) GetUsers() ([]DBUser, error) {
+	groupsByUser, err := d.getAllUserGroups()
+	if err != nil {
+		return nil, err
+	}
+
 	rows, err := d.db.Query(
 		"SELECT id, username, role, enabled, created_at, updated_at FROM users ORDER BY id",
 	)
@@ -249,7 +281,7 @@ func (d *Database) GetUsers() ([]DBUser, error) {
 		if err := rows.Scan(&u.ID, &u.Username, &u.Role, &u.Enabled, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
 		}
-		u.Groups, _ = d.GetUserGroups(u.ID)
+		u.Groups = groupsByUser[u.ID]
 		users = append(users, u)
 	}
 	return users, rows.Err()
@@ -257,6 +289,11 @@ func (d *Database) GetUsers() ([]DBUser, error) {
 
 // GetUsersForBackup returns all users including password hashes for backup purposes.
 func (d *Database) GetUsersForBackup() ([]BackupUser, error) {
+	groupsByUser, err := d.getAllUserGroups()
+	if err != nil {
+		return nil, err
+	}
+
 	rows, err := d.db.Query(
 		"SELECT id, username, password, role, enabled, created_at, updated_at FROM users ORDER BY id",
 	)
@@ -271,7 +308,7 @@ func (d *Database) GetUsersForBackup() ([]BackupUser, error) {
 		if err := rows.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &u.Enabled, &u.CreatedAt, &u.UpdatedAt); err != nil {
 			return nil, err
 		}
-		u.Groups, _ = d.GetUserGroups(u.ID)
+		u.Groups = groupsByUser[u.ID]
 		users = append(users, u)
 	}
 	return users, rows.Err()
@@ -454,19 +491,47 @@ func (d *Database) GetDeviceNote(group, devid string) string {
 	return note
 }
 
-// GetDeviceNotes returns notes for multiple devices.
+// GetDeviceNotes returns notes for multiple devices using chunked parameterized
+// IN queries to avoid N+1 round-trips while staying well within SQLite's bind
+// parameter limit.
 func (d *Database) GetDeviceNotes(group string, devids []string) map[string]string {
 	notes := make(map[string]string)
 	if len(devids) == 0 {
 		return notes
 	}
 
-	// Use individual queries to avoid SQL injection with IN clause
-	for _, id := range devids {
-		var note string
-		if err := d.db.QueryRow("SELECT note FROM device_notes WHERE group_name = ? AND devid = ?", group, id).Scan(&note); err == nil {
-			notes[id] = note
+	const chunkSize = 500
+	for start := 0; start < len(devids); start += chunkSize {
+		end := start + chunkSize
+		if end > len(devids) {
+			end = len(devids)
 		}
+		chunk := devids[start:end]
+
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, group)
+		for _, id := range chunk {
+			args = append(args, id)
+		}
+
+		rows, err := d.db.Query(
+			"SELECT devid, note FROM device_notes WHERE group_name = ? AND devid IN ("+placeholders+")",
+			args...,
+		)
+		if err != nil {
+			log.Error().Err(err).Msg("batch get device notes failed")
+			continue
+		}
+		for rows.Next() {
+			var id, note string
+			if err := rows.Scan(&id, &note); err == nil {
+				notes[id] = note
+			}
+		}
+		rows.Close()
 	}
 	return notes
 }

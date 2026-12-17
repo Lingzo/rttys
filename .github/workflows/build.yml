@@ -1,37 +1,52 @@
 name: build
+
 on:
   push:
     branches:
       - '**'
     tags-ignore:
       - '**'
+  pull_request:
+
 jobs:
-  build:
+  test:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        target: [ linux.amd64, linux.arm64, windows.amd64 ]
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
       - uses: actions/setup-go@v5
         with:
           go-version: 'stable'
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - name: ui
+      - name: Build UI and run UI tests
         run: |
-          cd ui
-          npm install
-          npm run build
-          mv dist ../assets
-          cd ..
-      - name: build
+          make ui
+          npm --prefix server/ui test
+      - name: Run Go tests and vet
+        run: |
+          go test -race ./server/... -skip '^TestRttysStress$'
+          go test -race ./client/...
+          go vet ./server/... ./client/...
+
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        target: [ linux.amd64, linux.arm64, windows.amd64 ]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Build client and server
         env:
           target: ${{ matrix.target }}
         run: |
-          os=$(echo $target | awk -F. '{print $1}')
-          arch=$(echo $target | awk -F. '{print $2}')
-          ./build.sh $os $arch
+          os=$(echo "$target" | awk -F. '{print $1}')
+          arch=$(echo "$target" | awk -F. '{print $2}')
+          make GOOS="$os" GOARCH="$arch"

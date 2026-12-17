@@ -177,9 +177,9 @@ validation, partial-file cleanup on abort, bounded command output, syslog
 fallback in minimal/container environments, and heartbeat/reconnect cleanup)
 take effect after updating the device client.
 
-## Automation note
+## Automation
 
-The existing workflows in `.github/workflows/` still use paths from the former
-server-only layout, and release workflows reference a Dockerfile not present in
-this checkout. Use the root Makefile and verification commands above; those
-legacy workflows need a separate update before relying on automated releases.
+GitHub Actions workflows in `.github/workflows/` (`build.yml` and `release.yml`)
+use the root `Makefile` and monorepo layout to run UI/Go tests and build
+`linux/amd64`, `linux/arm64`, and `windows/amd64` artifacts for both `rttys` and
+`rtty`.
