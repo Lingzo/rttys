@@ -92,8 +92,9 @@ external addresses.
 
 With `ssl-allow-plain: true` (default), the device port (`:5912`) accepts both
 TLS (`0x16`) and legacy plaintext (`0x00`) connections on the same port for
-zero-downtime migration. Set `ssl-allow-plain: false` after all devices have
-switched to TLS.
+zero-downtime migration. The online device list shows a lock icon next to each
+device ID (green for TLS, grey for plaintext) so operators can verify migration
+progress before setting `ssl-allow-plain: false`.
 
 Place prebuilt client binaries (such as `rtty-linux-amd64` and
 `rtty-linux-arm64`) in `client-bin-dir` (default `clients/`, populated
@@ -107,6 +108,20 @@ automatically under `dist/clients/` by `make client`). The server exposes:
 
 Administrators can copy ready-to-run install commands (pre-filled with server
 URL, group, and token) directly from **User Management → Group Tokens**.
+
+## Web terminal and file transfer
+
+The browser terminal includes a compact dark toolbar for connection status,
+one-click **Upload** (`rtty -R`) and **Download** (`rtty -S`), drag-and-drop
+file upload, in-terminal search (`Ctrl+F`), font scaling, split panes, virtual
+keyboard, and in-place reconnect.
+
+During file transfers, a floating progress card shows transferred size and a
+**Cancel** action. Aborted or interrupted uploads automatically remove
+partially written files on the updated device client so retrying the same
+filename succeeds immediately; aborted downloads discard in-flight chunks
+instead of saving corrupt files. File transfer remains compatible with older
+device clients without changing the wire protocol.
 
 ## Shutdown and web language
 
@@ -157,8 +172,10 @@ SQLite migration, group-qualified device identities, JSON backup compatibility,
 session revocation, and client rollout. Back up the database first.
 
 The client/server wire protocol is unchanged by these fixes. Server and client
-upgrades can be staged independently; client heartbeat/reconnect cleanup fixes
-only take effect after updating the device client.
+upgrades can be staged independently; client-side fixes (file transfer path
+validation, partial-file cleanup on abort, bounded command output, syslog
+fallback in minimal/container environments, and heartbeat/reconnect cleanup)
+take effect after updating the device client.
 
 ## Automation note
 
