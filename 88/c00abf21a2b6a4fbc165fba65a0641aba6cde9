@@ -1,0 +1,19 @@
+client/log/log_unix.go
+  s_2c0eb9d1bd5728::t_14dd4e458538d1 54-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "88c00abf21a2b6a4fbc165fba65a0641aba6cde9",
+  "prompts": {},
+  "sessions": {
+    "s_2c0eb9d1bd5728": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a273a1-4989-749f-9f98-283da64c1060",
+        "model": "gemini-4-neon"
+      },
+      "human_author": "Albert Lv <altair.albert@gmail.com>"
+    }
+  }
+}
