@@ -1,0 +1,28 @@
+server/security_fixes_test.go
+  s_2c0eb9d1bd5728::t_9097222f1c8cef 8,383-411
+  s_2c0eb9d1bd5728::t_3d4bbd6dcefa1c 412
+.github/workflows/build.yml
+  s_2c0eb9d1bd5728::t_709015851c0705 2,9-10,12-31,33,46,50-52
+README.md
+  s_2c0eb9d1bd5728::t_06ac8e67af6e2e 180,182-185
+.github/workflows/release.yml
+  s_2c0eb9d1bd5728::t_232c724e0682dc 6,11-12,19,29,31-34,36,38,41-54,57-64
+server/database.go
+  s_2c0eb9d1bd5728::t_01b9857ef21443 8,75,161-168,244-262,265-269,284,292-296,311,494-496,503-532,534
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "756910448c0b615c7df2e2fd7b9861844a795fb7",
+  "prompts": {},
+  "sessions": {
+    "s_2c0eb9d1bd5728": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a273a1-4989-749f-9f98-283da64c1060",
+        "model": "gemini-4-neon"
+      },
+      "human_author": "Albert Lv <altair.albert@gmail.com>"
+    }
+  }
+}
