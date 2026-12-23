@@ -1,0 +1,32 @@
+.github/workflows/release.yml
+  s_c6e31b809e2835::t_f9c3d9b3f27b80 29,32-34,43,45-46
+  s_c6e31b809e2835::t_518830e4c76157 31
+  s_c6e31b809e2835::t_025472dd4fc046 30
+Makefile
+  s_c6e31b809e2835::t_582c140d660d79 28,54-64
+  s_c6e31b809e2835::t_0a5f7c3f16a657 65
+server/main.go
+  s_c6e31b809e2835::t_c9124f1d87a991 23
+server/rttys.conf
+  s_c6e31b809e2835::t_9370443bb646aa 39-41
+README.md
+  s_c6e31b809e2835::t_23625db205c631 43-57,211-213
+server/build.sh
+  s_c6e31b809e2835::t_57f48027699b3e 2,25-27,29,31-49,52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8f6a7c7d9007aedd897252447d587cf36e30484e",
+  "prompts": {},
+  "sessions": {
+    "s_c6e31b809e2835": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2a1bd-4c54-76d7-ac90-7af177b90cec",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Albert Lv <altair.albert@gmail.com>"
+    }
+  }
+}
