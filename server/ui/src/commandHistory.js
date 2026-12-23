@@ -16,17 +16,34 @@ export function useCommandHistory(t) {
   const storageKey = `rttys-command-history:${username}`
   if (stores.has(storageKey)) return stores.get(storageKey)
   const history = ref([])
+  const dismissed = new Set()
+  const dismissedKey = `${storageKey}:dismissed`
+  try {
+    for (const id of JSON.parse(storage?.getItem(dismissedKey) || '[]')) {
+      if (typeof id === 'string') dismissed.add(id)
+    }
+  } catch { /* A missing dismissal cache does not prevent synchronization. */ }
+  const dismiss = (runs) => {
+    for (const run of runs) {
+      for (const row of run.responses) if (row.jobId) dismissed.add(row.jobId)
+    }
+    while (dismissed.size > 512) dismissed.delete(dismissed.values().next().value)
+    try { storage?.setItem(dismissedKey, JSON.stringify([...dismissed])) } catch { /* Keep in memory. */ }
+  }
   try {
     const saved = JSON.parse(storage?.getItem(storageKey) || '[]')
     if (Array.isArray(saved)) {
       history.value = saved.filter(run => run && typeof run.id === 'string' && Array.isArray(run.responses) && typeof run.script === 'string')
       for (const run of history.value) {
         run.responses = run.responses.filter(response => response && typeof response === 'object')
-        // A reload cannot resume result collection. Never automatically re-execute.
+        // Submitted jobs can be queried again; browser-only work is never replayed.
         for (const response of run.responses) {
-          if (response.state === 'pending' || response.state === 'queued') {
-            response.msg = t(response.state === 'queued' ? 'cmd.queueInterrupted' : 'cmd.interrupted')
-            response.state = 'failed'
+          if (response.state === 'queued') {
+            response.state = 'not_sent'
+            response.msg = t('cmd.queueInterrupted')
+          } else if (response.state === 'pending' && !response.jobId) {
+            response.state = 'unknown'
+            response.msg = t('cmd.interrupted')
           }
         }
       }
@@ -53,7 +70,7 @@ export function useCommandHistory(t) {
     if (document.visibilityState === 'hidden') flush()
   })
   flush()
-  const store = { history, persistence, flush }
+  const store = { history, persistence, flush, dismissed, dismiss }
   stores.set(storageKey, store)
   return store
 }

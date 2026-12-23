@@ -106,6 +106,9 @@ func (srv *RttyServer) ListenAPI() error {
 	authorized.GET("/devs", a.handleDevs)
 	authorized.GET("/dev/:devid", a.handleDev)
 	authorized.POST("/cmd/:devid", a.handleCmd)
+	authorized.POST("/cmd/:devid/async", a.submitCommandJob)
+	authorized.GET("/cmd-jobs", a.listCommandJobs)
+	authorized.GET("/cmd-jobs/:job", a.getCommandJob)
 	authorized.Any("/web/:devid/:proto/:addr/*path", a.handleWeb)
 	authorized.Any("/web2/:group/:devid/:proto/:addr/*path", a.handleWeb2)
 	authorized.GET("/signout", a.handleSignout)
@@ -171,6 +174,7 @@ func isLocalRequest(c *gin.Context) bool {
 type APIServer struct {
 	accessMu      sync.RWMutex // Serializes login and permission mutations.
 	access        map[int64]userAccess
+	commandJobs   commandJobCache
 	srv           *RttyServer
 	sessions      cache.ICache
 	loginAttempts cache.ICache
@@ -510,19 +514,21 @@ func (a *APIServer) handleCmd(c *gin.Context) {
 
 	result := dev.handleCmdReq(c, cmdInfo)
 
-	if a.srv.db != nil {
-		session := getSessionInfo(c)
-		username := cmdInfo.Username
-		if session != nil {
-			username = session.Username
-		}
+	username := cmdInfo.Username
+	if session := getSessionInfo(c); session != nil {
+		username = session.Username
+	}
+	a.auditCommand(username, c.ClientIP(), dev.group, devid, cmdInfo.Cmd, result)
+}
 
+func (a *APIServer) auditCommand(username, ip, group, devid, cmd string, result []byte) {
+	if a.srv.db != nil {
 		type cmdDetail struct {
 			Cmd    string `json:"cmd"`
 			Stdout string `json:"stdout"`
 			Stderr string `json:"stderr"`
 		}
-		d := cmdDetail{Cmd: cmdInfo.Cmd}
+		d := cmdDetail{Cmd: cmd}
 
 		if len(result) > 0 {
 			var resp struct {
@@ -545,7 +551,7 @@ func (a *APIServer) handleCmd(c *gin.Context) {
 		}
 
 		detailJSON, _ := jsoniter.MarshalToString(d)
-		a.srv.db.AddAuditLog(username, "cmd", devid, c.ClientIP(), detailJSON, dev.group)
+		a.srv.db.AddAuditLog(username, "cmd", devid, ip, detailJSON, group)
 	}
 }
 

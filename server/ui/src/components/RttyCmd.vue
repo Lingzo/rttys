@@ -29,6 +29,7 @@
       </summary>
       <p>{{ t('cmd.historyHint') }}</p>
     </details>
+    <el-alert v-if="syncFailed" :title="t('cmd.syncUnavailable')" type="warning" :closable="false" />
     <el-alert v-if="persistence.failed" :title="t('cmd.unsaved')" type="warning" :closable="false" />
     <el-alert v-else-if="history.length >= 100 || persistence.bytes > 4 * 1024 * 1024" :title="t('cmd.largeHistory')" type="warning" :closable="false" />
     <el-space wrap style="margin-bottom: 16px">
@@ -51,6 +52,8 @@
           <el-option :label="t('cmd.failed')" value="failed" />
           <el-option :label="t('cmd.pending')" value="pending" />
           <el-option :label="t('cmd.queued')" value="queued" />
+          <el-option :label="t('cmd.not_sent')" value="not_sent" />
+          <el-option :label="t('cmd.unknown')" value="unknown" />
         </el-select>
         <el-input v-model="lineFilter" clearable :placeholder="t('cmd.lineFilter')" style="width: 260px" />
       </el-space>
@@ -90,7 +93,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, useTemplateRef } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, useTemplateRef } from 'vue'
 import { useCommandHistory } from '../commandHistory'
 import { commandQueue, commandPayloadSize } from '../commandSupport'
 import { useI18n } from 'vue-i18n'
@@ -99,7 +102,12 @@ import axios from 'axios'
 
 const { t } = useI18n()
 const props = defineProps({ selection: Array })
-const { history, persistence, flush } = useCommandHistory(t)
+const { history, persistence, flush, dismissed, dismiss } = useCommandHistory(t)
+const syncFailed = ref(false)
+const posting = new Set()
+let syncing = false
+let syncTimer
+let mounted = false
 const submitting = ref(false)
 
 const cmdForm = useTemplateRef('cmdForm')
@@ -130,16 +138,103 @@ const filterLines = (value = '') => {
   return search ? value.split('\n').filter(line => line.toLowerCase().includes(search)).join('\n') : value
 }
 const outputSummary = (row) => {
-  const output = row.stdout?.trim() || (row.state === 'failed' ? row.stderr?.trim() || row.msg : '')
+  const output = row.stdout?.trim() || row.stderr?.trim() || row.msg
   if (!output) return t(row.state === 'queued' ? 'cmd.queued' : row.state === 'pending' ? 'cmd.waiting' : 'cmd.noOutput')
   const filtered = filterLines(output)
   return filtered.split('\n').find(line => line.trim()) || t('cmd.noMatchingOutput')
 }
 const decodeOutput = (value = '') => new TextDecoder().decode(Uint8Array.from(window.atob(value), ch => ch.charCodeAt(0)))
 
+const jobID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('')
+
+const syncJobs = async() => {
+  if (!mounted || syncing) return
+  syncing = true
+  const rows = new Map(history.value.flatMap(run => run.responses.filter(row => row.jobId).map(row => [row.jobId, row])))
+  const awaiting = [...rows.values()].filter(row => row.state === 'pending' && !posting.has(row.jobId))
+  try {
+    const { data } = await axios.get('/cmd-jobs', { timeout: 8000 })
+    if (!mounted || !Array.isArray(data)) return
+    const found = new Set(data.map(job => job.id))
+    for (const row of awaiting) {
+      if (!found.has(row.jobId) && row.state === 'pending') {
+        row.state = 'unknown'
+        row.msg = t(row.accepted ? 'cmd.resultUnavailable' : 'cmd.submissionUnknown')
+      }
+    }
+    const completed = []
+    for (const job of data) {
+      if (dismissed.has(job.id)) continue
+      let row = rows.get(job.id)
+      if (!row) {
+        // A submission can have started after the list request was sent.
+        row = history.value.flatMap(run => run.responses).find(item => item.jobId === job.id)
+      }
+      if (!row) {
+        const run = reactive({ id: job.id, started: Date.parse(job.created), script: t('cmd.recovered'), responses: [{
+          key: job.id, jobId: job.id, id: job.device, group: job.group, state: 'pending'
+        }] })
+        history.value.unshift(run)
+        if (!selectedId.value) selectedId.value = run.id
+        row = run.responses[0]
+      }
+      if (row.synced) continue
+      row.accepted = true
+      if (job.state === 'completed') {
+        row.state = 'pending'
+        completed.push(row)
+      } else if (job.state === 'pending') {
+        row.state = 'pending'
+        row.msg = ''
+      } else {
+        row.state = job.state
+        row.msg = t(`cmd.jobReason.${job.reason}`)
+        row.synced = true
+      }
+    }
+    await Promise.all(completed.slice(0, 10).map(async row => {
+      try {
+        const { data: job } = await axios.get(`/cmd-jobs/${row.jobId}`, { timeout: 8000 })
+        const result = job.result
+        Object.assign(row, {
+          code: result.code,
+          err: result.err,
+          msg: result.msg || '',
+          stdout: decodeOutput(result.stdout),
+          stderr: decodeOutput(result.stderr),
+          state: result.err || result.code !== 0 ? 'failed' : 'success',
+          synced: true
+        })
+      } catch (error) {
+        if (error.response?.status !== 404) throw error
+        row.state = 'unknown'
+        row.msg = t('cmd.resultUnavailable')
+      }
+    }))
+    syncFailed.value = false
+  } catch {
+    syncFailed.value = true
+  } finally {
+    syncing = false
+  }
+}
+
+onMounted(() => {
+  mounted = true
+  void syncJobs()
+  syncTimer = setInterval(() => {
+    if (historyModal.value || history.value.some(run => run.responses.some(row => row.jobId && row.state === 'pending'))) void syncJobs()
+  }, 2000)
+})
+onUnmounted(() => {
+  mounted = false
+  clearInterval(syncTimer)
+})
+
 const showHistory = () => {
   cmdModal.value = false
   historyModal.value = true
+  void syncJobs()
 }
 const showCmdForm = () => {
   if (!props.selection?.length) {
@@ -150,6 +245,7 @@ const showCmdForm = () => {
 }
 const deleteRun = () => {
   if (pendingCount.value) return
+  dismiss(history.value.filter(run => run.id === selectedId.value))
   history.value = history.value.filter(run => run.id !== selectedId.value)
   selectedId.value = history.value[0]?.id
   flush()
@@ -166,6 +262,7 @@ const exportHistory = () => {
 const clearCompleted = async() => {
   const confirmed = await ElMessageBox.confirm(t('cmd.confirmClear'), t('cmd.clearCompleted'), { type: 'warning' }).then(() => true).catch(() => false)
   if (!confirmed) return
+  dismiss(history.value.filter(run => !run.responses.some(isUnfinished)))
   history.value = history.value.filter(run => run.responses.some(isUnfinished))
   if (!history.value.some(run => run.id === selectedId.value)) selectedId.value = history.value[0]?.id
   flush()
@@ -216,32 +313,38 @@ const prepareCmd = async() => {
   showHistory()
   // Queue outside the HTTP timeout: a device's timeout starts only when dispatched.
   Promise.allSettled(run.responses.map(row => commandQueue.run(async() => {
+    if (!mounted) throw new Error(t('cmd.queueInterrupted'))
+    if (row.proto <= 4) throw new Error(t('cmd.unsupported'))
+    row.jobId = jobID()
     row.state = 'pending'
+    posting.add(row.jobId)
     try {
-      if (row.proto <= 4) throw new Error(t('cmd.unsupported'))
-      const { data } = await axios.post(`/cmd/${encodeURIComponent(row.id)}`, {
+      await axios.post(`/cmd/${encodeURIComponent(row.id)}/async`, {
         username: run.username,
         cmd: 'sh',
         params: ['-c', run.script]
-      }, { params: { group: row.group, wait: 30 }, timeout: 40000 })
-      if (!data || typeof data !== 'object' || (!data.err && typeof data.code !== 'number')) {
-        throw new Error(t('cmd.invalidResponse'))
-      }
-      Object.assign(row, {
-        code: data.code,
-        err: data.err,
-        msg: data.msg || '',
-        stdout: decodeOutput(data.stdout),
-        stderr: decodeOutput(data.stderr),
-        state: data.err || data.code !== 0 ? 'failed' : 'success'
-      })
+      }, { params: { group: row.group }, headers: { 'X-Command-Submission': row.jobId }, timeout: 10000 })
+      row.accepted = true
     } catch (error) {
-      row.state = 'failed'
-      row.msg = error.response?.data?.error || error.message
-      if (error.response?.status === 401) commandQueue.clear(new Error(t('cmd.sessionExpired')))
+      const status = error.response?.status
+      if ([400, 401, 403, 404].includes(status) || error.response?.data?.notAccepted) {
+        row.state = 'not_sent'
+        row.msg = error.response?.data?.error || error.message
+        row.synced = true
+      }
+      if (status === 401) commandQueue.clear(new Error(t('cmd.sessionExpired')))
+      // A missing or ambiguous response is resolved only by querying, never by another POST.
+    } finally {
+      posting.delete(row.jobId)
+    }
+    void syncJobs()
+    // Keep the existing browser concurrency bound while jobs are running.
+    const deadline = Date.now() + 45000
+    while (mounted && row.state === 'pending' && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 500))
     }
   }).catch(error => {
-    row.state = 'failed'
+    row.state = row.jobId ? 'unknown' : 'not_sent'
     row.msg = error.message
   }))).then(flush)
 }

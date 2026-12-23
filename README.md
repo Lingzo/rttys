@@ -61,6 +61,20 @@ Configure a non-default administrator password before exposing the web listener.
 Review `local-auth`: when disabled, loopback requests bypass authentication,
 including requests arriving through a local reverse proxy.
 
+## Command execution and history
+
+After the server accepts a command, closing or reloading the browser does not
+stop it. Commands still queued in the browser are not submitted. Open **Command
+history** again to recover recent results; the server keeps them in memory for
+one hour after completion, or until it restarts. Results already synced to the
+current tab are also cached there.
+
+The server waits up to 40 seconds for an asynchronous device reply. This does
+not increase the device's 30-second execution limit. A missing or unknown result
+does not mean the command did not run; commands are never automatically resent.
+No device upgrade is needed, and the synchronous command API is unchanged. See
+[async command API and rollout notes](server/MIGRATIONS.md#asynchronous-command-results).
+
 ## Login and proxy lifetime
 
 An open management tab checks `/alive` every minute to renew the 30-minute

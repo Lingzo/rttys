@@ -76,7 +76,7 @@ func main() {
 			},
 			&cli.StringFlag{
 				Name:  "user-hook-url",
-				Usage: "called when user accesses /connect/:devid, /cmd/:devid, /web/, or /web2/ APIs",
+				Usage: "called for terminal, synchronous and asynchronous command, and HTTP proxy requests",
 			},
 			&cli.BoolFlag{
 				Name:  "local-auth",

@@ -30,11 +30,26 @@ test('reload interrupts pending and queued tasks without retrying and preserves 
     ]
   }])
   const store = useCommandHistory(translate)
-  assert.deepEqual(store.history.value[0].responses.map(row => row.state), ['failed', 'failed', 'success'])
+  assert.deepEqual(store.history.value[0].responses.map(row => row.state), ['unknown', 'not_sent', 'success'])
   assert.equal(store.history.value[0].responses[1].msg, 'cmd.queueInterrupted')
   assert.equal(store.history.value[0].responses[2].stdout, '完整输出\n')
   assert.equal(store.persistence.saved, true)
-  assert.equal(JSON.parse(env.data.get(env.key))[0].responses[0].state, 'failed')
+  assert.equal(JSON.parse(env.data.get(env.key))[0].responses[0].state, 'unknown')
+})
+
+test('reload keeps submitted tasks available for synchronization without resubmitting', () => {
+  const env = environment('async-reload-test', [{
+    id: 'run', script: 'echo test', responses: [
+      { jobId: 'unconfirmed', state: 'pending' },
+      { jobId: 'accepted', accepted: true, state: 'pending' },
+      { state: 'queued' }
+    ]
+  }])
+  const store = useCommandHistory(translate)
+  assert.deepEqual(store.history.value[0].responses.map(row => row.state), ['pending', 'pending', 'not_sent'])
+  assert.equal(JSON.parse(env.data.get(env.key))[0].responses[1].jobId, 'accepted')
+  store.dismiss(store.history.value)
+  assert.deepEqual(JSON.parse(env.data.get(`${env.key}:dismissed`)), ['unconfirmed', 'accepted'])
 })
 
 test('quota failure keeps memory and previous snapshot; manual cleanup can restore persistence', async() => {

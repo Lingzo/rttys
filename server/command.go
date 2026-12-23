@@ -73,28 +73,8 @@ func (dev *Device) handleCmdReq(c *gin.Context, info *CommandReqInfo) []byte {
 		cmdErrResp(c, code)
 		return nil
 	}
-	req := &CommandReq{result: make(chan json.RawMessage, 1)}
-	token := utils.GenUniqueID()
-	// Register before sending: even an immediate reply must find its request.
-	dev.commands.Store(token, req)
-	defer dev.commands.Delete(token)
-
-	msg := bytebufferpool.Get()
-	defer bytebufferpool.Put(msg)
-
-	BpWriteCString(msg, info.Username)
-	BpWriteCString(msg, info.Cmd)
-	BpWriteCString(msg, token)
-
-	msg.WriteByte(byte(len(info.Params)))
-
-	for _, param := range info.Params {
-		BpWriteCString(msg, param)
-	}
-
-	log.Debug().Msgf("send cmd request for device '%s', token '%s'", dev.id, token)
-
-	err := dev.WriteMsg(proto.MsgTypeCmd, msg)
+	req, cleanup, err := dev.sendCommand(info)
+	defer cleanup()
 	if err != nil {
 		cmdErrResp(c, rttyCmdErrOffline)
 		return nil
@@ -119,8 +99,6 @@ func (dev *Device) handleCmdReq(c *gin.Context, info *CommandReqInfo) []byte {
 	tmr := time.NewTimer(time.Second * time.Duration(waitTime))
 	defer tmr.Stop()
 
-	log.Debug().Msgf("wait for cmd response for device '%s', token '%s', waitTime %ds", dev.id, token, waitTime)
-
 	// This goroutine is the sole owner of the HTTP response.
 	select {
 	case result := <-req.result:
@@ -137,9 +115,33 @@ func (dev *Device) handleCmdReq(c *gin.Context, info *CommandReqInfo) []byte {
 	case <-dev.ctx.Done():
 		cmdErrResp(c, rttyCmdErrOffline)
 	case <-c.Request.Context().Done():
-		// The requester disconnected. Do not write or retry the command.
 	}
 	return nil
+}
+
+func (dev *Device) sendCommand(info *CommandReqInfo) (*CommandReq, func(), error) {
+	req := &CommandReq{result: make(chan json.RawMessage, 1)}
+	token := utils.GenUniqueID()
+	// Register before sending: even an immediate reply must find its request.
+	dev.commands.Store(token, req)
+	cleanup := func() { dev.commands.Delete(token) }
+
+	msg := bytebufferpool.Get()
+	defer bytebufferpool.Put(msg)
+
+	BpWriteCString(msg, info.Username)
+	BpWriteCString(msg, info.Cmd)
+	BpWriteCString(msg, token)
+
+	msg.WriteByte(byte(len(info.Params)))
+
+	for _, param := range info.Params {
+		BpWriteCString(msg, param)
+	}
+
+	log.Debug().Msgf("send cmd request for device '%s', token '%s'", dev.id, token)
+
+	return req, cleanup, dev.WriteMsg(proto.MsgTypeCmd, msg)
 }
 
 func cmdErrResp(c *gin.Context, err int) {

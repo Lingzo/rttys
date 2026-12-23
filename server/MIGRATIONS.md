@@ -31,6 +31,26 @@ command audit records, and backup data.
 - History GET without a `group` parameter returns all authorized groups;
   `?group=` explicitly selects ungrouped devices.
 
+## Asynchronous command results
+
+The rebuilt UI uses `POST /cmd/:devid/async?group=...` with a 32-digit hex
+`X-Command-Submission` header. Accepted jobs return `202`; results can be
+recovered using `GET /cmd-jobs` and `GET /cmd-jobs/:job`. Duplicate submission
+IDs within the current account's cache are rejected, not redispatched.
+
+Backend-accepted jobs do not depend on the browser request. Jobs still in the
+browser's queue are not submitted when the page closes. The server waits up to
+40 seconds for a reply after dispatch; the device's own execution timeout and
+protocol are unchanged. Terminal jobs expire after one hour or on server
+restart. The server keeps at most 256 jobs, including at most 32 active jobs,
+and rejects new submissions while at capacity; command output is not written
+to SQLite by the async path. Timeout or disconnect after dispatch does not
+imply the command did not run. No commands are resent automatically.
+
+Deploy the server and UI together. Existing `/cmd/:devid` clients continue to
+work unchanged. Deployments using an external user-hook allowlist may need to
+allow `/cmd/:devid/async` in addition to the old command path.
+
 ## Session behavior
 
 User edits (including password/group changes) and deletion revoke that user's
