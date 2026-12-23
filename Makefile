@@ -25,7 +25,7 @@ CLIENT_BIN := $(DIST_DIR)/rtty$(EXT)
 SERVER_LDFLAGS := -s -w -X main.GitCommit=$(GIT_COMMIT) -X main.BuildTime=$(BUILD_TIME)
 CLIENT_LDFLAGS := -s -w -X main.GitCommit=$(GIT_COMMIT) -X main.BuildTime=$(BUILD_TIME)
 
-.PHONY: all ui server client clean \
+.PHONY: all ui server client release clean \
 	server-linux-amd64 server-linux-arm64 server-windows-amd64 \
 	client-linux-amd64 client-linux-arm64 client-windows-amd64
 
@@ -50,6 +50,18 @@ client: | $(DIST_DIR)
 	mkdir -p $(DIST_DIR)/clients
 	cp $(CLIENT_BIN) $(DIST_DIR)/clients/rtty-$(GOOS)-$(GOARCH)$(EXT)
 	cp $(CLIENT_DIR)/rtty.conf $(DIST_DIR)/
+
+release: ui | $(DIST_DIR)
+	@set -e; out="$(DIST_DIR)/release/v$(SERVER_VERSION)"; mkdir -p "$$out"; \
+	for target in linux-amd64 linux-arm64 windows-amd64; do \
+		$(MAKE) client GOOS="$${target%-*}" GOARCH="$${target##*-}"; \
+	done; \
+	cp $(DIST_DIR)/clients/rtty-linux-amd64 $(DIST_DIR)/rtty; \
+	for target in linux-amd64 linux-arm64 windows-amd64; do \
+		(cd $(SERVER_DIR) && BUNDLE_CLIENTS=1 COMPRESS=1 ./build.sh "$${target%-*}" "$${target##*-}"); \
+		mv "$(SERVER_DIR)/rttys-$(SERVER_VERSION)-$$target.tar.bz2" "$$out/"; \
+	done; \
+	(cd "$$out" && sha256sum rttys-$(SERVER_VERSION)-*.tar.bz2 > SHA256SUMS)
 
 server-linux-amd64:
 	$(MAKE) server GOOS=linux GOARCH=amd64

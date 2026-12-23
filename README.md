@@ -40,7 +40,21 @@ make GOOS=linux GOARCH=arm64
 The server embeds `server/assets/`, so build the UI before compiling the server.
 The existing `client/build.sh` and `server/build.sh` scripts are also available;
 run each from its respective module directory. Server packaging requires the
-built UI; Debian packaging additionally requires `fpm`.
+built UI. The optional, standalone Debian packaging script requires `fpm`;
+standard releases do not contain Debian packages.
+
+### Release bundles
+
+Run `make release` to build three archives in `dist/release/v<version>/`:
+Linux amd64, Linux arm64, and Windows amd64. Choose the archive for the
+**server** platform. Each includes the corresponding `rttys` binary and
+configuration, a systemd service example on Linux, and the same three device
+binaries under `clients/`. `SHA256SUMS` covers the archives.
+
+Extract the whole archive and start `rttys` from the extracted directory so the
+default `client-bin-dir: clients` finds the installers. When starting from a
+different working directory (including a systemd deployment), set
+`client-bin-dir` to the absolute path of the extracted `clients/` directory.
 
 ## Run and develop
 
@@ -194,6 +208,6 @@ take effect after updating the device client.
 ## Automation
 
 GitHub Actions workflows in `.github/workflows/` (`build.yml` and `release.yml`)
-use the root `Makefile` and monorepo layout to run UI/Go tests and build
-`linux/amd64`, `linux/arm64`, and `windows/amd64` artifacts for both `rttys` and
-`rtty`.
+use the root `Makefile` and monorepo layout. A version tag triggers the release
+workflow, which builds and uploads the three bundles and their checksums to a
+draft GitHub release.

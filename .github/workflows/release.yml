@@ -26,40 +26,22 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Build UI and verify tests
+      - name: Verify tag version and build release bundles
         run: |
-          make ui
+          test "$(awk -F'"' '/const RttysVersion/ {print $2; exit}' server/main.go)" = "${GITHUB_REF_NAME#v}"
+          make release
+
+      - name: Verify tests
+        run: |
           npm --prefix server/ui test
           go test -race ./server/... -skip '^TestRttysStress$'
           go test -race ./client/...
 
-      - name: Build server and client release artifacts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ruby ruby-dev rubygems build-essential
-          sudo gem install --no-document fpm
-          (
-            cd server
-            ./build-deb.sh amd64
-            ./build-deb.sh arm64
-            COMPRESS=1 ./build.sh linux amd64
-            COMPRESS=1 ./build.sh linux arm64
-            COMPRESS=1 ./build.sh windows amd64
-          )
-          make client GOOS=linux GOARCH=amd64
-          make client GOOS=linux GOARCH=arm64
-          make client GOOS=windows GOARCH=amd64
-
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: true
           files: |
-            server/rttys_${{ steps.get-version.outputs.version }}_amd64.deb
-            server/rttys_${{ steps.get-version.outputs.version }}_arm64.deb
-            server/rttys-${{ steps.get-version.outputs.version }}-linux-amd64.tar.bz2
-            server/rttys-${{ steps.get-version.outputs.version }}-linux-arm64.tar.bz2
-            server/rttys-${{ steps.get-version.outputs.version }}-windows-amd64.tar.bz2
-            dist/clients/rtty-linux-amd64
-            dist/clients/rtty-linux-arm64
-            dist/clients/rtty-windows-amd64.exe
+            dist/release/v${{ steps.get-version.outputs.version }}/*.tar.bz2
+            dist/release/v${{ steps.get-version.outputs.version }}/SHA256SUMS
           draft: true
