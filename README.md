@@ -101,7 +101,8 @@ Upload and download actions are disabled while a transfer is active. Disconnecti
 closes transfer dialogs and clears pending file selections; select the file again
 after reconnecting. A local file-read failure cancels the device transfer and
 clears the progress indicator with an error message. Transfers are not retried
-automatically.
+automatically. See the [terminal validation report](docs/terminal-validation.md)
+for physical-host QA results, reproduction steps, and the host-PAM test limitation.
 
 ## Command execution and history
 

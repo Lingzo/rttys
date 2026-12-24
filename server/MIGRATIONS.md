@@ -87,7 +87,9 @@ from `xterm-256color`, `xterm`, and `vt100`. It does not inherit arbitrary servi
 is found, it warns and falls back to `dumb`. Install the device's terminfo package
 in a standard shared directory and open a new session to restore capabilities.
 There is no browser selector, CLI flag or YAML setting for the terminal type.
-Windows retains its existing ConPTY behavior.
+Windows retains its existing ConPTY behavior. The Unix client also fixes the
+cosmetic `100%%` display for zero-byte file transfers; this does not change the
+file contents or transfer protocol.
 
 These changes add no wire-protocol messages or database migrations. Rebuild the
 server after building UI assets, refresh open browser tabs, and restart upgraded
