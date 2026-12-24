@@ -510,7 +510,7 @@ func handleFileControlMsg(ctlfd *os.File, sfd *os.File, totalSize uint32, path s
 				fmt.Printf("Transferring '%s'...Press Ctrl+C to cancel\n", filepath.Base(path))
 
 				if totalSize == 0 {
-					fmt.Println("  100%%    0 B     0s")
+					fmt.Println("  100%    0 B     0s")
 				}
 			} else {
 				fmt.Println("Waiting to receive. Press Ctrl+C to cancel")
@@ -520,7 +520,7 @@ func handleFileControlMsg(ctlfd *os.File, sfd *os.File, totalSize uint32, path s
 			totalSize = binary.NativeEndian.Uint32(buf)
 			fmt.Printf("Transferring '%s'...\n", string(buf[4:]))
 			if totalSize == 0 {
-				fmt.Println("  100%%    0 B     0s")
+				fmt.Println("  100%    0 B     0s")
 				return
 			}
 			startTime = time.Now()
