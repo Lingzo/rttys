@@ -1,0 +1,23 @@
+server/MIGRATIONS.md
+  s_928141e6128b23::t_7e0a36fcc322f2 90-92
+docs/terminal-validation.md
+  s_928141e6128b23::t_e9bf39de36c562 1-126
+README.md
+  s_928141e6128b23::t_62f9e2d13dffed 104-105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5004ea50c8c4daefab181e3ef91f18d0bb149599",
+  "prompts": {},
+  "sessions": {
+    "s_928141e6128b23": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2a2c2-9c50-72b2-828a-b66dc5ed808c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Albert Lv <altair.albert@gmail.com>"
+    }
+  }
+}
