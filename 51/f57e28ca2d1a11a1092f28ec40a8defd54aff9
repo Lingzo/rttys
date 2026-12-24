@@ -1,0 +1,22 @@
+client/file_unix.go
+  s_928141e6128b23::t_677160f5ea64bf 513,523
+client/file_progress_unix_test.go
+  s_928141e6128b23::t_8e31494740286f 12-17
+  s_928141e6128b23::t_47edbbadaad88d 1-11,18-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "51f57e28ca2d1a11a1092f28ec40a8defd54aff9",
+  "prompts": {},
+  "sessions": {
+    "s_928141e6128b23": {
+      "agent_id": {
+        "tool": "pi",
+        "id": "01a2a2c2-9c50-72b2-828a-b66dc5ed808c",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "Albert Lv <altair.albert@gmail.com>"
+    }
+  }
+}
