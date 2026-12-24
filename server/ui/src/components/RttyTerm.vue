@@ -1,6 +1,7 @@
 <template>
   <div
     class="terminal-container"
+    @dragenter.prevent="onDragEnter"
     @dragover.prevent="onDragOver"
     @dragleave="onDragLeave"
     @drop.prevent="onDropFile"
@@ -12,11 +13,11 @@
         <span v-if="groupName" class="group-badge">{{ groupName }}</span>
       </div>
       <div class="toolbar-right">
-        <el-button size="small" text :disabled="!isConnected || transferState.active" @click="triggerUpload">
+        <el-button size="small" text :disabled="!canStartTransfer()" @click="triggerUpload">
           <el-icon><UploadIcon /></el-icon>
           <span>{{ $t('Upload') }}</span>
         </el-button>
-        <el-button size="small" text :disabled="!isConnected || transferState.active" @click="openDownloadDialog">
+        <el-button size="small" text :disabled="!canStartTransfer()" @click="openDownloadDialog">
           <el-icon><DownloadIcon /></el-icon>
           <span>{{ $t('Download') }}</span>
         </el-button>
@@ -78,7 +79,7 @@
 
     <RttyKeyboard v-show="showKeyboard" class="floating-keyboard" @keypress="handleKeypress" @close="hideKeyboard" />
 
-    <el-dialog v-model="fileCtx.modal" :title="$t('Upload file to device')" :width="440" @close="onUploadDialogClosed">
+    <el-dialog v-model="fileCtx.modal" :title="$t('Upload file to device')" :width="440" :before-close="cancelUploadDialog" @closed="focusTerm">
       <el-upload
         drag
         action="#"
@@ -93,8 +94,8 @@
         <span class="selected-file-size">{{ formatBytes(fileCtx.file.size) }}</span>
       </div>
       <template #footer>
-        <el-button @click="fileCtx.modal = false">{{ $t('Cancel') }}</el-button>
-        <el-button type="primary" :disabled="!fileCtx.file" @click="doUploadFile">{{ $t('Upload') }}</el-button>
+        <el-button @click="cancelUploadDialog()">{{ $t('Cancel') }}</el-button>
+        <el-button type="primary" :disabled="!fileCtx.file || !canStartTransfer()" @click="doUploadFile">{{ $t('Upload') }}</el-button>
       </template>
     </el-dialog>
 
@@ -112,7 +113,7 @@
       </el-form>
       <template #footer>
         <el-button @click="downloadDialog.visible = false">{{ $t('Cancel') }}</el-button>
-        <el-button type="primary" :disabled="!downloadDialog.path.trim()" @click="submitDownload">{{ $t('Download') }}</el-button>
+        <el-button type="primary" :disabled="!downloadDialog.path.trim() || !canStartTransfer()" @click="submitDownload">{{ $t('Download') }}</el-button>
       </template>
     </el-dialog>
 
@@ -186,18 +187,18 @@ const contextmenuPos = ref(null)
 const contextmenus = computed(() => [
   { name: 'copy', caption: t('Copy'), shortcut: 'Ctrl + Insert' },
   { name: 'paste', caption: t('Paste'), shortcut: 'Shift + Insert' },
-  { name: 'clear', caption: t('Clear Scrollback') },
+  { name: 'clear', caption: t('Clear Scrollback'), separator: true },
   { name: 'find', caption: t('Find'), shortcut: 'Ctrl + F' },
   { name: 'clear-highlighting', caption: t('Clear Highlighting') },
   { name: 'font+', caption: t('font+'), shortcut: 'Ctrl + ↑' },
   { name: 'font-', caption: t('font-'), shortcut: 'Ctrl + ↓' },
-  { name: 'upload', caption: t('Upload file'), shortcut: 'rtty -R' },
-  { name: 'download', caption: t('Download file'), shortcut: 'rtty -S' },
-  { name: 'split-left', caption: t('split-left') },
+  { name: 'upload', caption: t('Upload file'), shortcut: 'rtty -R', separator: true, disabled: !canStartTransfer() },
+  { name: 'download', caption: t('Download file'), shortcut: 'rtty -S', disabled: !canStartTransfer() },
+  { name: 'split-left', caption: t('split-left'), separator: true },
   { name: 'split-right', caption: t('split-right') },
   { name: 'split-up', caption: t('split-up') },
   { name: 'split-down', caption: t('split-down') },
-  { name: 'close', caption: t('Close') }
+  { name: 'close', caption: t('Close'), separator: true, danger: true }
 ])
 
 const showFindBox = ref(false)
@@ -212,6 +213,7 @@ const downloadDialog = reactive({
 })
 
 const isDragging = ref(false)
+let dragDepth = 0
 let pendingDropFile = null
 
 const transferState = reactive({
@@ -269,10 +271,9 @@ watch(() => showFindBox.value, (val) => {
 
 const fileCtx = reactive({
   modal: false,
-  accepted: false,
   file: null,
   offset: 0,
-  fr: new FileReader(),
+  fr: null,
   name: '',
   chunks: []
 })
@@ -286,18 +287,43 @@ let unack = 0
 const showKeyboard = ref(false)
 const isConnected = ref(false)
 
+watch(() => [fileCtx.modal, downloadDialog.visible, showFindBox.value, transferState.active, isConnected.value],
+  ([upload, download, find, transferring, connected]) => {
+    if (upload || download || find || transferring || !connected) {
+      contextmenuPos.value = null
+      resetDragging()
+    }
+  })
+
 const resetTransferState = () => {
-  if (fileCtx.fr.readyState === FileReader.LOADING) {
-    fileCtx.fr.abort()
+  const fr = fileCtx.fr
+  fileCtx.fr = null
+  if (fr) {
+    // Intentional cleanup must not run asynchronous failure handlers.
+    fr.onload = null
+    fr.onerror = null
+    fr.onabort = null
+    if (fr.readyState === FileReader.LOADING) fr.abort()
   }
-  fileCtx.fr.onload = null
   transferState.active = false
   transferState.name = ''
   transferState.total = 0
   transferState.transferred = 0
+  fileCtx.modal = false
   fileCtx.file = null
   fileCtx.chunks = []
   fileCtx.offset = 0
+  fileCtx.name = ''
+  pendingDropFile = null
+  downloadDialog.visible = false
+  downloadDialog.path = ''
+  resetDragging()
+}
+
+const notifyFileCanceled = (transport = socket) => {
+  if (transport?.readyState === WebSocket.OPEN) {
+    transport.send(JSON.stringify({ type: 'fileCanceled' }))
+  }
 }
 
 const copyText = async(text) => {
@@ -305,6 +331,7 @@ const copyText = async(text) => {
 }
 
 const showContextmenu = (e) => {
+  if (fileCtx.modal || downloadDialog.visible || showFindBox.value) return
   contextmenuPos.value = { x: e.clientX, y: e.clientY }
 }
 
@@ -320,20 +347,23 @@ const handleKeypress = (keyData) => sendTermData(keyData)
 
 const shellQuote = (s) => `'${s.replace(/'/g, '\'\\\'\'')}'`
 
+const canStartTransfer = () => isConnected.value && socket?.readyState === WebSocket.OPEN && !transferState.active
+
 const triggerUpload = () => {
-  if (!isConnected.value || !socket || socket.readyState !== WebSocket.OPEN) return
+  if (!canStartTransfer() || fileCtx.modal || downloadDialog.visible) return
   sendTermData('rtty -R\r')
   focusTerm()
 }
 
 const openDownloadDialog = () => {
-  if (!isConnected.value) return
+  if (!canStartTransfer() || fileCtx.modal) return
   downloadDialog.path = ''
   downloadDialog.visible = true
   nextTick(() => downloadInput.value?.focus())
 }
 
 const submitDownload = () => {
+  if (!canStartTransfer() || !downloadDialog.visible) return
   const path = downloadDialog.path.trim()
   if (!path) return
   downloadDialog.visible = false
@@ -341,22 +371,38 @@ const submitDownload = () => {
   focusTerm()
 }
 
-const onDragOver = (e) => {
-  if (!isConnected.value || transferState.active) return
-  if (e.dataTransfer?.types?.includes('Files')) {
-    isDragging.value = true
-  }
+const resetDragging = () => {
+  dragDepth = 0
+  isDragging.value = false
 }
 
-const onDragLeave = (e) => {
-  if (e.currentTarget === e.target) {
-    isDragging.value = false
+const canDropFile = (e) => canStartTransfer() &&
+  !fileCtx.modal && !downloadDialog.visible && !!e.dataTransfer?.types?.includes('Files')
+
+const onDragEnter = (e) => {
+  if (!canDropFile(e)) {
+    resetDragging()
+    return
   }
+  dragDepth++
+  isDragging.value = true
+}
+
+const onDragOver = (e) => {
+  // The upload dialog owns its drag events; its drop handler stops bubbling.
+  if (!canDropFile(e)) resetDragging()
+  else isDragging.value = true
+}
+
+const onDragLeave = () => {
+  // Browsers may report relatedTarget=null between nested xterm elements.
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (dragDepth === 0) isDragging.value = false
 }
 
 const onDropFile = (e) => {
-  isDragging.value = false
-  if (!isConnected.value || transferState.active) return
+  resetDragging()
+  if (!canDropFile(e)) return
   const file = e.dataTransfer?.files?.[0]
   if (!file) return
   pendingDropFile = file
@@ -364,9 +410,7 @@ const onDropFile = (e) => {
 }
 
 const cancelTransfer = () => {
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ type: 'fileCanceled' }))
-  }
+  notifyFileCanceled()
   resetTransferState()
   ElMessage.info(t('File transfer cancelled'))
   focusTerm()
@@ -465,16 +509,19 @@ const doFind = (type) => {
   }
 }
 
-const onUploadDialogClosed = () => {
-  focusTerm()
-  if (fileCtx.accepted) return
-  fileCtx.file = null
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ type: 'fileCanceled' }))
+const cancelUploadDialog = (done) => {
+  // Only user cancellation notifies the device. Programmatic dialog closure
+  // during disconnect, completion or cleanup must not cancel another transfer.
+  if (fileCtx.modal) {
+    notifyFileCanceled()
+    resetTransferState()
   }
+  if (typeof done === 'function') done()
 }
 
 const beforeUpload = (file) => {
+  resetDragging()
+  if (!canStartTransfer() || !fileCtx.modal) return false
   fileCtx.file = file
   return false
 }
@@ -485,35 +532,41 @@ const sendFileInfo = (file) => {
 }
 
 const readFileBlob = (fr, file, offset, size) => {
-  const blob = file.slice(offset, offset + size)
-  fr.readAsArrayBuffer(blob)
+  try {
+    const blob = file.slice(offset, offset + size)
+    fr.readAsArrayBuffer(blob)
+  } catch {
+    fr.onerror?.()
+  }
 }
 
 const doUploadFile = () => {
+  if (!canStartTransfer() || !fileCtx.modal) return
   if (!fileCtx.file) {
-    onUploadDialogClosed()
+    cancelUploadDialog()
     return
   }
 
   focusTerm()
+  const file = fileCtx.file
+  const uploadSocket = socket
 
-  if (fileCtx.file.size > MaxUploadSize) {
+  if (file.size > MaxUploadSize) {
     ElMessage.error(t('The file you will upload is too large(> 2 GB)'))
     return
   }
 
-  fileCtx.accepted = true
   fileCtx.modal = false
 
   transferState.active = true
   transferState.mode = 'upload'
-  transferState.name = fileCtx.file.name
-  transferState.total = fileCtx.file.size
+  transferState.name = file.name
+  transferState.total = file.size
   transferState.transferred = 0
 
-  sendFileInfo(fileCtx.file)
+  sendFileInfo(file)
 
-  if (fileCtx.file.size === 0) {
+  if (file.size === 0) {
     sendFileData(null)
     resetTransferState()
     ElMessage.success(t('File uploaded'))
@@ -522,18 +575,30 @@ const doUploadFile = () => {
 
   fileCtx.offset = 0
 
-  const fr = fileCtx.fr
+  const fr = new FileReader()
+  fileCtx.fr = fr
+  const isCurrentUpload = () => fileCtx.fr === fr && transferState.active &&
+    transferState.mode === 'upload' && socket === uploadSocket
+  const onReadFailure = () => {
+    if (!isCurrentUpload()) return
+    notifyFileCanceled(uploadSocket)
+    resetTransferState()
+    ElMessage.error(t('Failed to read file'))
+    focusTerm()
+  }
+  fr.onerror = onReadFailure
+  fr.onabort = onReadFailure
   fr.onload = e => {
-    if (!transferState.active || !socket || socket.readyState !== WebSocket.OPEN) return
+    if (!isCurrentUpload() || !isConnected.value || uploadSocket.readyState !== WebSocket.OPEN) return
     fileCtx.offset += e.loaded
     transferState.transferred = fileCtx.offset
     sendFileData(new Uint8Array(fr.result))
-    if (fileCtx.offset >= fileCtx.file.size) {
+    if (fileCtx.offset >= file.size) {
       ElMessage.success(t('File uploaded'))
       resetTransferState()
     }
   }
-  readFileBlob(fr, fileCtx.file, fileCtx.offset, ReadFileBlkSize)
+  readFileBlob(fr, file, fileCtx.offset, ReadFileBlkSize)
 }
 
 const sendTermData = (data) => {
@@ -570,8 +635,8 @@ const closed = () => {
     term.write('\n\n\r\x1B[1;3;31mConnection is closed.\x1B[0m')
   }
   dispose()
-  resetTransferState()
   isConnected.value = false
+  resetTransferState()
   showKeyboard.value = false
 }
 
@@ -721,15 +786,15 @@ const connectSocket = () => {
       } else if (msg.type === 'recvfile') {
         fileCtx.file = pendingDropFile
         pendingDropFile = null
-        fileCtx.accepted = false
         fileCtx.modal = true
         term?.blur()
       } else if (msg.type === 'fileAck') {
-        if (transferState.active && fileCtx.file && fileCtx.offset < fileCtx.file.size) {
+        if (transferState.active && transferState.mode === 'upload' && fileCtx.file && fileCtx.fr &&
+          fileCtx.fr.readyState !== FileReader.LOADING && fileCtx.offset < fileCtx.file.size) {
           readFileBlob(fileCtx.fr, fileCtx.file, fileCtx.offset, ReadFileBlkSize)
         }
       } else if (msg.type === 'fileAbort') {
-        if (transferState.active) {
+        if (transferState.active || fileCtx.modal || pendingDropFile) {
           resetTransferState()
           ElMessage.warning(t('File transfer aborted'))
           focusTerm()
@@ -786,11 +851,21 @@ const reconnect = () => {
 }
 
 onMounted(() => {
+  // Capture drop even when a nested uploader stops propagation, or it occurs
+  // outside this terminal. Also clear cancelled drags and window switches.
+  window.addEventListener('drop', resetDragging, true)
+  window.addEventListener('dragend', resetDragging, true)
+  window.addEventListener('blur', resetDragging)
   connectSocket()
 })
 
 onUnmounted(() => {
+  window.removeEventListener('drop', resetDragging, true)
+  window.removeEventListener('dragend', resetDragging, true)
+  window.removeEventListener('blur', resetDragging)
   window.removeEventListener('rtty-resize', fitTerm)
+  isConnected.value = false
+  resetTransferState()
   dispose()
   if (term) term.dispose()
   if (socket) socket.close()

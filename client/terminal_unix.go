@@ -18,6 +18,7 @@ import (
 	"unsafe"
 
 	"github.com/creack/pty"
+	"github.com/rs/zerolog/log"
 )
 
 type Terminal struct {
@@ -64,6 +65,12 @@ func NewTerminal(username string) (*Terminal, error) {
 	} else {
 		cmd = exec.Command(loginPath)
 	}
+
+	selected := selectTerminalType(hasTerminfo)
+	if selected == "dumb" {
+		log.Warn().Msg("No compatible shared terminfo found; install the device's terminal descriptions (falling back to dumb with limited functionality)")
+	}
+	cmd.Env = append(os.Environ(), "TERM="+selected)
 
 	ptmx, err := pty.Start(cmd)
 	if err != nil {

@@ -75,6 +75,34 @@ Configure a non-default administrator password before exposing the web listener.
 Review `local-auth`: when disabled, loopback requests bypass authentication,
 including requests arriving through a local reverse proxy.
 
+## Device terminal type
+
+No browser setting, client configuration, or command-line option is needed.
+The browser uses xterm.js. On Unix, the client automatically sets `TERM` for
+new login sessions using the first installed shared terminfo description from
+`xterm-256color`, `xterm`, and `vt100`, in that order. It does not inherit the
+service's `TERM` or use its private terminfo environment or home directory,
+which may not be available to the login user. Standard directory-based
+terminfo installations are detected in `/etc/terminfo`, `/lib/terminfo`,
+`/usr/share/terminfo`, `/usr/share/lib/terminfo`, and `/usr/lib/terminfo`.
+Windows continues to use ConPTY without this selection.
+
+If none of these descriptions is found, the client logs a warning and uses
+`dumb` with limited functionality. Install the device's terminfo package in a
+shared directory and open a new terminal session; no configuration change or
+client restart is needed. Private-only or non-directory terminfo databases are
+not auto-detected. PAM or shell startup files can still override `TERM`; check
+`echo "$TERM"` and, when available, `infocmp "$TERM"` inside the actual login
+session when diagnosing terminal warnings.
+
+## Terminal file transfers
+
+Upload and download actions are disabled while a transfer is active. Disconnecting
+closes transfer dialogs and clears pending file selections; select the file again
+after reconnecting. A local file-read failure cancels the device transfer and
+clears the progress indicator with an error message. Transfers are not retried
+automatically.
+
 ## Command execution and history
 
 After the server accepts a command, closing or reloading the browser does not

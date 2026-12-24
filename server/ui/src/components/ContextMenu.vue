@@ -1,133 +1,210 @@
 <template>
-  <div ref="content" class="content" :style="{top: axis.y + 'px', left: axis.x + 'px'}" v-if="model">
-    <template v-for="(item, index) in menus" :key="item.name">
-      <a @click="onMenuClick(item.name)" :style="{'text-decoration': item.underline ? 'underline' : 'none'}">
-        <span class="menu-caption">{{ item.caption || item.name }}</span>
-        <span class="menu-shortcut" v-if="item.shortcut">{{ item.shortcut }}</span>
-      </a>
-      <hr v-if="index < menus.length - 1"/>
-    </template>
-  </div>
+  <Teleport to="body">
+    <div
+      v-if="model"
+      ref="content"
+      class="terminal-context-menu"
+      role="menu"
+      :style="{ top: axis.y + 'px', left: axis.x + 'px' }"
+      @mousedown.prevent
+      @contextmenu.prevent
+    >
+      <template v-for="(item, index) in menus" :key="item.name">
+        <hr v-if="index > 0 && item.separator" class="menu-separator" />
+        <button
+          type="button"
+          class="menu-item"
+          role="menuitem"
+          tabindex="-1"
+          :disabled="item.disabled"
+          :class="{ 'is-danger': item.danger }"
+          :style="{ 'text-decoration': item.underline ? 'underline' : 'none' }"
+          @click="onMenuClick(item.name)"
+        >
+          <span class="menu-caption">{{ item.caption || item.name }}</span>
+          <span v-if="item.shortcut" class="menu-shortcut">{{ item.shortcut }}</span>
+        </button>
+      </template>
+    </div>
+  </Teleport>
 </template>
 
 <script setup>
-import { reactive, watch, nextTick, onBeforeUnmount, useTemplateRef } from 'vue'
+import { ref, reactive, watch, nextTick, onBeforeUnmount } from 'vue'
 
 defineProps({
   menus: Array
 })
 
 const model = defineModel()
-
 const emit = defineEmits(['click'])
-
-const content = useTemplateRef('content')
+const content = ref(null)
 const axis = reactive({ x: 0, y: 0 })
+let returnFocus = null
 
 const close = (e) => {
-  const el = content.value
-
-  if (e.clientX >= axis.x && e.clientX <= axis.x + el.clientWidth &&
-    e.clientY >= axis.y && e.clientY <= axis.y + el.clientHeight) {
-    return
-  }
-
+  if (content.value?.contains(e.target)) return
   model.value = null
 }
 
-const show = (clientX, clientY) => {
-  document.addEventListener('mousedown', close)
+const dismiss = (restoreFocus = false) => {
+  model.value = null
+  if (restoreFocus === true && returnFocus?.isConnected) {
+    returnFocus.focus({ preventScroll: true })
+  }
+}
 
+const onKeydown = (e) => {
+  if (!content.value?.contains(e.target)) return
+  const items = Array.from(content.value.querySelectorAll('.menu-item:not(:disabled)'))
+  const current = items.indexOf(document.activeElement)
+  let next = null
+  if (e.key === 'Escape' || e.key === 'Tab') {
+    dismiss(true)
+  } else if (e.key === 'ArrowDown') {
+    next = (current + 1) % items.length
+  } else if (e.key === 'ArrowUp') {
+    next = (current - 1 + items.length) % items.length
+  } else if (e.key === 'Home') {
+    next = 0
+  } else if (e.key === 'End') {
+    next = items.length - 1
+  } else if (e.key === 'Enter' || e.key === ' ') {
+    items[current]?.click()
+  } else {
+    return
+  }
+  e.preventDefault()
+  e.stopPropagation()
+  if (next !== null && items.length) {
+    items[next]?.focus({ preventScroll: true })
+    items[next]?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }
+}
+
+const show = (clientX, clientY) => {
   axis.x = clientX
   axis.y = clientY
 
   nextTick(() => {
     const el = content.value
     if (!el) return
-
     const rect = el.getBoundingClientRect()
-    const viewportWidth = window.innerWidth
-    const viewportHeight = window.innerHeight
-
-    let x = clientX
-    let y = clientY
-
-    if (x + rect.width > viewportWidth) {
-      x = viewportWidth - rect.width - 15
-    }
-
-    if (y + rect.height > viewportHeight) {
-      y = viewportHeight - rect.height - 15
-    }
-
-    x = Math.max(15, x)
-    y = Math.max(15, y)
-
-    axis.x = x
-    axis.y = y
+    axis.x = Math.max(8, Math.min(clientX, window.innerWidth - rect.width - 8))
+    axis.y = Math.max(8, Math.min(clientY, window.innerHeight - rect.height - 8))
+    el.querySelector('.menu-item:not(:disabled)')?.focus({ preventScroll: true })
   })
 }
 
 const onMenuClick = (name) => {
-  model.value = null
+  dismiss(true)
   emit('click', name)
 }
 
+const removeListeners = () => {
+  document.removeEventListener('mousedown', close)
+  document.removeEventListener('keydown', onKeydown, true)
+  window.removeEventListener('blur', dismiss)
+  window.removeEventListener('resize', dismiss)
+}
+
 watch(() => model.value, (val) => {
-  if (!val)
-    document.removeEventListener('mousedown', close)
-  else
-    show(val.x, val.y)
+  removeListeners()
+  if (!val) return
+  // Save the terminal input, not a menu item when repositioning an open menu.
+  if (!content.value?.contains(document.activeElement)) returnFocus = document.activeElement
+  document.addEventListener('mousedown', close)
+  document.addEventListener('keydown', onKeydown, true)
+  window.addEventListener('blur', dismiss)
+  window.addEventListener('resize', dismiss)
+  show(val.x, val.y)
 })
 
-onBeforeUnmount(() => document.removeEventListener('mousedown', close))
+onBeforeUnmount(removeListeners)
 </script>
 
 <style scoped>
-  .content {
+  .terminal-context-menu {
     position: fixed;
-    z-index: 9999;
-    background-color: #f9f9f9;
-    border-radius: 5px;
-    padding: 5px;
-    box-shadow: 0px 8px 16px 0px rgba(0, 0, 0, 0.2);
+    /* Stay below Element Plus dialogs (default z-index starts at 2000). */
+    z-index: 1900;
+    box-sizing: border-box;
+    width: max-content;
+    min-width: min(220px, calc(100vw - 16px));
+    max-width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 6px;
+    border: 1px solid #303749;
+    border-radius: 10px;
+    background: #171a26;
+    color: #cbd5e1;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.4);
+    font-size: 13px;
+    color-scheme: dark;
+    scrollbar-width: thin;
   }
 
-  .content a {
-    color: black;
-    padding: 5px;
-    text-decoration: none;
+  .menu-item {
     display: flex;
-    flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    gap: 30px;
+    gap: 24px;
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: 1.4;
+    text-align: left;
+    cursor: pointer;
+  }
+
+  .menu-item:not(:disabled):hover,
+  .menu-item:focus-visible {
+    background: rgba(96, 165, 250, 0.12);
+    color: #f1f5f9;
+  }
+
+  .menu-item:focus-visible {
+    outline: 1px solid #60a5fa;
+    outline-offset: -1px;
+  }
+
+  .menu-item:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
   }
 
   .menu-caption {
     flex: 1 1 auto;
-    text-align: left;
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
+
   .menu-shortcut {
-    flex: 0 0 auto;
-    color: #888;
-    font-size: 13px;
-    white-space: nowrap;
+    flex: 0 1 auto;
+    color: #94a3b8;
+    font-size: 11px;
     text-align: right;
   }
 
-  .content a:hover {
-    background-color: #90C8F6;
-    cursor: default;
+  .menu-item.is-danger {
+    color: #f87171;
   }
 
-  .content a:hover .menu-shortcut {
-    color: black;
+  .menu-item.is-danger:not(:disabled):hover,
+  .menu-item.is-danger:focus-visible {
+    background: rgba(248, 113, 113, 0.12);
   }
 
-  .content hr {
-    margin: 0;
-    border: 1px solid #c1bcbc;
+  .menu-separator {
+    height: 0;
+    margin: 5px 4px;
+    border: 0;
+    border-top: 1px solid #2a3040;
   }
 </style>

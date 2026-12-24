@@ -241,6 +241,7 @@
   "Reconnect": "Reconnect",
   "Drop file here to upload to device": "Drop file here to upload to device",
   "Drop file here or click to select": "Drop file here or click to select",
+  "Failed to read file": "Failed to read file",
   "Uploading": "Uploading",
   "Downloading": "Downloading",
   "Download file from device": "Download file from device",

@@ -70,3 +70,27 @@ Deploy the updated client to receive heartbeat, terminal counter/ACK and HTTP
 cleanup fixes; updating the server alone does not apply these client fixes.
 The existing Unix and Windows terminal implementations are both maintained;
 Windows cross-compilation checks do not imply Windows runtime testing.
+
+## Terminal UI and Unix terminal detection
+
+Deploy the server with its rebuilt UI for the dark, keyboard-accessible context
+menu and file-transfer fixes. The UI now rejects new transfers while a transfer
+is active or the connection is unavailable, clears pending selections/dialogs on
+disconnect, and cancels a transfer when the browser cannot read the local file.
+Cancellation and file-read callbacks are isolated from subsequent uploads. Users
+must manually select files again after reconnecting; transfers are not retried.
+
+Update the Unix device client separately to enable automatic terminal detection.
+For each new login session it selects the first shared, installed description
+from `xterm-256color`, `xterm`, and `vt100`. It does not inherit arbitrary service
+`TERM` values or inspect the service account's private terminfo database. If none
+is found, it warns and falls back to `dumb`. Install the device's terminfo package
+in a standard shared directory and open a new session to restore capabilities.
+There is no browser selector, CLI flag or YAML setting for the terminal type.
+Windows retains its existing ConPTY behavior.
+
+These changes add no wire-protocol messages or database migrations. Rebuild the
+server after building UI assets, refresh open browser tabs, and restart upgraded
+device clients. Existing terminal sessions retain their original environment;
+open a new session to verify the selected `TERM`. The configuration administrator
+should also check PAM/shell overrides if a new session reports a different type.
